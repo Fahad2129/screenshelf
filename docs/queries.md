@@ -1,0 +1,121 @@
+# SQL by application screen
+
+All values shown as %s are bound through psycopg. Browser input is never concatenated into SQL. Each mutation commits or rolls back as a unit through the connection context manager.
+
+## Discover and My watchlist — Read
+
+The catalog view builds genres and counts from related tables. db.py joins it to only the signed-in user's watchlist:
+
+```sql
+SELECT c.*, w.status AS watch_status, w.last_episode_id
+FROM catalog c
+LEFT JOIN watchlist_entry w
+  ON w.title_id=c.title_id AND w.user_id=%s
+ORDER BY c.name;
+```
+
+Search, sort, and type filtering operate on the returned small catalog in the browser. My watchlist filters rows with a non-NULL watch_status. The database remains the source of the saved state.
+
+## Title overview — Read
+
+```sql
+SELECT * FROM catalog WHERE title_id=%s;
+SELECT * FROM episode WHERE title_id=%s ORDER BY season_no,episode_no;
+SELECT c.*,p.name FROM credit c JOIN person p USING(person_id)
+WHERE c.title_id=%s ORDER BY role_type,name;
+SELECT * FROM box_office WHERE title_id=%s ORDER BY region,as_of_date DESC;
+SELECT * FROM review_history WHERE title_id=%s ORDER BY created_at DESC;
+```
+
+The joins demonstrate resolving a title's credits and the user/title identities attached to a review. The Overview, Your progress, and Reviews tabs share the selected title.
+
+## Account — Create, Read, Update
+
+```sql
+INSERT INTO users(username,email,password_hash) VALUES (%s,%s,%s) RETURNING user_id;
+SELECT * FROM users WHERE lower(email)=lower(%s);
+SELECT user_id,username,email,country,role FROM users WHERE user_id=%s;
+UPDATE users SET username=%s,country=%s WHERE user_id=%s;
+```
+
+Registration hashes passwords before insertion. Login verifies the stored hash in Python. Session data stores the user's ID. The profile query deliberately omits password_hash. A public registration cannot choose a role. Logout clears the signed session.
+
+## Watchlist and progress — Create, Update, Delete
+
+```sql
+INSERT INTO watchlist_entry(user_id,title_id,status,last_episode_id)
+VALUES (%s,%s,%s,%s)
+ON CONFLICT(user_id,title_id) DO UPDATE
+SET status=excluded.status,last_episode_id=excluded.last_episode_id;
+
+DELETE FROM watchlist_entry WHERE user_id=%s AND title_id=%s;
+```
+
+The upsert handles repeated saves without duplicate entries. The server supplies user_id. The composite episode foreign key rejects an episode from another title.
+
+## Review editor — Create, Update, Delete
+
+```sql
+SELECT title_id FROM title WHERE title_id=%s FOR NO KEY UPDATE;
+CALL add_review(%s::bigint,%s::bigint,%s::integer,%s::text);
+UPDATE review SET rating=%s,comment=%s WHERE user_id=%s AND title_id=%s;
+DELETE FROM review WHERE user_id=%s AND title_id=%s;
+```
+
+The title lock serializes the application's writes before the trigger recomputes the average. The stored procedure inserts the review. The database enforces one review per user/title and a 1–10 rating. Every mutation fires the rating trigger. Member mutations always include the authenticated user's ID.
+
+## My reviews — Read
+
+```sql
+SELECT * FROM review_history WHERE user_id=%s ORDER BY created_at DESC;
+```
+
+review_history joins REVIEW, TITLE, and USERS. Each history item opens its title's review editor.
+
+## Admin — Create, Read, Update, Delete
+
+app.py's RESOURCES mapping is the complete allowlist of resource tables and editable columns. The UI's resource selector controls which form is shown. The server separately checks the administrator role.
+
+```sql
+SELECT <allowed columns> FROM <allowed table> ORDER BY <primary key>;
+INSERT INTO <allowed table> (<allowed fields>) VALUES (%s, ...) RETURNING <primary key>;
+UPDATE <allowed table> SET <allowed field>=%s, ... WHERE <primary key>=%s RETURNING <primary key>;
+DELETE FROM <allowed table> WHERE <primary key>=%s;
+```
+
+Identifiers are composed with psycopg.sql.Identifier from the fixed mapping. These are templates explaining the code's generated SQL, not literal statements to paste into PostgreSQL.
+
+| Resource | Primary key | Editable columns |
+| --- | --- | --- |
+| Titles | title_id | name, format, is_anime, release_year, synopsis, runtime_min, age_rating, status |
+| Episodes | episode_id | title_id, season_no, episode_no, name, duration_min, air_date |
+| Genres | genre_id | genre_name |
+| People | person_id | name, birth_date, nationality |
+| Credits | credit_id | title_id, person_id, role_type, character_name |
+| Box office | box_office_id | title_id, region, gross_amount, currency, as_of_date, source |
+| Users | user_id | username, email, country; account creation uses registration |
+| Reviews | review_id | Moderation supports reading and removing reviews |
+
+User listings select user_id, username, email, country, role, joined_at. They never return the password hash. Admin accounts are protected from the member removal flow.
+
+### Genre assignment
+
+```sql
+SELECT title_id FROM title WHERE title_id=%s FOR UPDATE;
+DELETE FROM title_genre WHERE title_id=%s;
+INSERT INTO title_genre(title_id,genre_id) VALUES (%s,%s);
+```
+
+The title lock serializes concurrent assignment. Delete and reinsert happen in a single transaction, so an invalid genre causes the entire reassignment to roll back.
+
+## Setup and administration commands
+
+manage.py checks pg_database for the configured database and creates it if absent. The database name is composed as an identifier. It checks to_regclass('screenshelf.title') before loading schema.sql, then loads application.sql and seed.sql.
+
+The explicit admin command runs:
+
+```sql
+UPDATE users SET role='Admin' WHERE lower(email)=lower(%s);
+```
+
+Full DDL, trigger bodies, procedure bodies, and seed INSERT statements are provided in the database directory.

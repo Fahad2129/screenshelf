@@ -1,0 +1,131 @@
+-- Catalog expansion. Series include a sample opening episode for progress tracking.
+BEGIN;
+SET LOCAL search_path = screenshelf, pg_catalog;
+
+INSERT INTO title (title_id, name, format, release_year) VALUES
+    (-101, 'The Matrix', 'Movie', 1999),
+    (-102, 'Interstellar', 'Movie', 2014),
+    (-103, 'The Dark Knight', 'Movie', 2008),
+    (-104, 'The Prestige', 'Movie', 2006),
+    (-105, 'The Shawshank Redemption', 'Movie', 1994),
+    (-106, 'The Godfather', 'Movie', 1972),
+    (-107, 'Pulp Fiction', 'Movie', 1994),
+    (-108, 'Fight Club', 'Movie', 1999),
+    (-109, 'Forrest Gump', 'Movie', 1994),
+    (-110, 'Gladiator', 'Movie', 2000),
+    (-111, 'The Lord of the Rings: The Fellowship of the Ring', 'Movie', 2001),
+    (-112, 'Jurassic Park', 'Movie', 1993),
+    (-113, 'Back to the Future', 'Movie', 1985),
+    (-114, 'Jaws', 'Movie', 1975),
+    (-115, 'Alien', 'Movie', 1979),
+    (-116, 'Mad Max: Fury Road', 'Movie', 2015),
+    (-117, 'The Lion King', 'Movie', 1994),
+    (-118, 'WALL-E', 'Movie', 2008),
+    (-119, 'Toy Story', 'Movie', 1995),
+    (-120, 'The Social Network', 'Movie', 2010),
+    (-121, 'The Wire', 'Series', 2002),
+    (-122, 'The Sopranos', 'Series', 1999),
+    (-123, 'Game of Thrones', 'Series', 2011),
+    (-124, 'House of the Dragon', 'Series', 2022),
+    (-125, 'Stranger Things', 'Series', 2016),
+    (-126, 'Dark', 'Series', 2017),
+    (-127, 'The Office (US)', 'Series', 2005),
+    (-128, 'Parks and Recreation', 'Series', 2009),
+    (-129, 'Brooklyn Nine-Nine', 'Series', 2013),
+    (-130, 'Community', 'Series', 2009),
+    (-131, 'Friends', 'Series', 1994),
+    (-132, 'Lost', 'Series', 2004),
+    (-133, 'Mr. Robot', 'Series', 2015),
+    (-134, 'Fargo', 'Series', 2014),
+    (-135, 'True Detective', 'Series', 2014),
+    (-136, 'Sherlock', 'Series', 2010),
+    (-137, 'The Crown', 'Series', 2016),
+    (-138, 'Band of Brothers', 'Series', 2001),
+    (-139, 'The Last of Us', 'Series', 2023),
+    (-140, 'The Queen''s Gambit', 'Series', 2020)
+ON CONFLICT (title_id) DO NOTHING;
+
+INSERT INTO genre (genre_name) VALUES
+    ('Action'),
+    ('Adventure'),
+    ('Comedy'),
+    ('Crime'),
+    ('Drama'),
+    ('Fantasy'),
+    ('Horror'),
+    ('Science Fiction'),
+    ('Thriller'),
+    ('War')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO title_genre (title_id, genre_id)
+SELECT mapping.title_id, genre.genre_id
+FROM (VALUES
+    (-101, 'Science Fiction'),
+    (-102, 'Science Fiction'),
+    (-103, 'Crime'),
+    (-104, 'Drama'),
+    (-105, 'Drama'),
+    (-106, 'Crime'),
+    (-107, 'Crime'),
+    (-108, 'Drama'),
+    (-109, 'Drama'),
+    (-110, 'Action'),
+    (-111, 'Fantasy'),
+    (-112, 'Adventure'),
+    (-113, 'Science Fiction'),
+    (-114, 'Thriller'),
+    (-115, 'Horror'),
+    (-116, 'Action'),
+    (-117, 'Adventure'),
+    (-118, 'Science Fiction'),
+    (-119, 'Adventure'),
+    (-120, 'Drama'),
+    (-121, 'Crime'),
+    (-122, 'Crime'),
+    (-123, 'Fantasy'),
+    (-124, 'Fantasy'),
+    (-125, 'Science Fiction'),
+    (-126, 'Science Fiction'),
+    (-127, 'Comedy'),
+    (-128, 'Comedy'),
+    (-129, 'Comedy'),
+    (-130, 'Comedy'),
+    (-131, 'Comedy'),
+    (-132, 'Drama'),
+    (-133, 'Thriller'),
+    (-134, 'Crime'),
+    (-135, 'Crime'),
+    (-136, 'Crime'),
+    (-137, 'Drama'),
+    (-138, 'War'),
+    (-139, 'Drama'),
+    (-140, 'Drama')
+) AS mapping(title_id, genre_name)
+JOIN genre USING (genre_name)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO episode (episode_id, title_id, season_no, episode_no, name) VALUES
+    (-101, -121, 1, 1, 'The Target'),
+    (-102, -122, 1, 1, 'The Sopranos'),
+    (-103, -123, 1, 1, 'Winter Is Coming'),
+    (-104, -124, 1, 1, 'The Heirs of the Dragon'),
+    (-105, -125, 1, 1, 'Chapter One: The Vanishing of Will Byers'),
+    (-106, -126, 1, 1, 'Secrets'),
+    (-107, -127, 1, 1, 'Pilot'),
+    (-108, -128, 1, 1, 'Pilot'),
+    (-109, -129, 1, 1, 'Pilot'),
+    (-110, -130, 1, 1, 'Pilot'),
+    (-111, -131, 1, 1, 'The One Where Monica Gets a Roommate'),
+    (-112, -132, 1, 1, 'Pilot, Part 1'),
+    (-113, -133, 1, 1, 'eps1.0_hellofriend.mov'),
+    (-114, -134, 1, 1, 'The Crocodile''s Dilemma'),
+    (-115, -135, 1, 1, 'The Long Bright Dark'),
+    (-116, -136, 1, 1, 'A Study in Pink'),
+    (-117, -137, 1, 1, 'Wolferton Splash'),
+    (-118, -138, 1, 1, 'Currahee'),
+    (-119, -139, 1, 1, 'When You''re Lost in the Darkness'),
+    (-120, -140, 1, 1, 'Openings')
+ON CONFLICT DO NOTHING;
+
+COMMIT;
