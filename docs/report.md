@@ -135,7 +135,7 @@ See queries.md for endpoint mappings, actual SQL patterns, purpose, and CRUD cla
 
 ## 7. Sample data and validation
 
-The combined seeds contain 58 titles (31 movies and 27 series), 43 episodes, 13 credits, and four regional box office rows. Chernobyl has all five episodes. The 20 added series each include one opening episode for progress tracking. Titles without available metadata display a clear empty state.
+The combined seeds contain 148 titles (51 movies, 54 live-action series, and 43 anime titles), 90 episodes, 13 credits, and four regional box office rows. Anime includes films and series. Chernobyl has all five episodes. Most other series have sample opening episodes for progress tracking. Titles without available metadata display a clear empty state.
 
 The integration suite uses a separate verification database. It covers registration, password hashing, login, logout, CSRF enforcement, member/admin separation, profile updates, watchlist upserts and deletion, cross-title episode rejection, review creation/edit/deletion, duplicates, rating bounds, ownership, trigger averages, and admin resource CRUD. It cleans up its test accounts and catalog records.
 

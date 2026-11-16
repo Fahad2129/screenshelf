@@ -6,7 +6,13 @@ const cards = new Map();
 let detailRequest;
 let toastTimer;
 let searchTimer;
-const motion = {duration:320,easing:"cubic-bezier(.22,1,.36,1)"};
+let viewRequest=0;
+let pendingView;
+let adminRequest=0;
+const motion = {duration:280,ease:[.22,1,.36,1]};
+const animations=new Map();
+const revealed=new WeakSet();
+const enter=[{opacity:0,transform:"translateY(8px)"},{opacity:1,transform:"none"}];
 
 function el(tag,text="",className="") {
     const item=document.createElement(tag);
@@ -34,13 +40,40 @@ async function api(path,method="GET",body,signal) {
 }
 async function busy(control,action) {
     if(control.disabled) return;
-    control.disabled=true;
+    setPending(control,true);
     try { await action(); } catch(error) { notify(error.message); }
-    finally {control.disabled=false;}
+    finally {setPending(control,false);}
+}
+function setPending(control,pending) {
+    control.disabled=pending;
+    if(pending) control.setAttribute("aria-busy","true");
+    else control.removeAttribute("aria-busy");
+}
+function cancelMotion(element) {
+    const record=animations.get(element);
+    if(!record) return;
+    animations.delete(element);
+    record.animation.cancel();
+    Object.assign(element.style,record.inline);
 }
 function animate(element,frames,options={}) {
-    if(reduced.matches) return null;
-    return element.animate(frames,{...motion,...options});
+    cancelMotion(element);
+    if(reduced.matches||!window.Motion) return null;
+    const {duration,delay=0,ease,hold=false}={...motion,...options};
+    const keyframes=Object.fromEntries(Object.keys(frames[0]).map(key=>[key,frames.map(frame=>frame[key])]));
+    const inline=Object.fromEntries(Object.keys(keyframes).map(key=>[key,element.style[key]]));
+    const animation=window.Motion.animateMini(element,keyframes,{duration:duration/1000,delay:delay/1000,ease});
+    animations.set(element,{animation,inline});
+    animation.then(()=>{
+        if(animations.get(element)?.animation===animation&&!hold) cancelMotion(element);
+    },()=>{});
+    return animation;
+}
+reduced.addEventListener("change",()=>{
+    if(reduced.matches) for(const {animation} of animations.values()) animation.complete();
+});
+function skeleton(target,loading) {
+    target.replaceChildren(...(loading?[$("loading-template").content.cloneNode(true)]:[]));
 }
 function openDialog(dialog) {
     dialog.returnFocus=document.activeElement;
@@ -51,9 +84,12 @@ function openDialog(dialog) {
 async function closeDialog(dialog) {
     if(dialog.dataset.closing) return;
     dialog.dataset.closing="true";
-    const animation=animate(dialog,[{opacity:1,transform:"none"},{opacity:0,transform:"translateY(12px) scale(.99)"}],{duration:180,easing:"ease-in"});
-    await animation?.finished.catch(()=>{});
+    const style=getComputedStyle(dialog);
+    const from={opacity:style.opacity,transform:style.transform};
+    const animation=animate(dialog,[from,{opacity:0,transform:"translateY(10px) scale(.99)"}],{duration:170,ease:"easeIn",hold:true});
+    if(animation) await animation;
     dialog.close();
+    cancelMotion(dialog);
     delete dialog.dataset.closing;
     if(!document.querySelector("dialog[open]")) document.documentElement.classList.remove("modal-open");
     dialog.returnFocus?.focus({preventScroll:true});
@@ -87,8 +123,8 @@ function artwork(frame,title,eager=false) {
     image.decoding="async";
     image.referrerPolicy="no-referrer";
     image.onload=()=>{
-        const ratio=image.naturalWidth/image.naturalHeight;
-        if(ratio<.62||ratio>.72) {image.remove();return;}
+        if(image.parentElement!==frame) return;
+        if(image.naturalWidth>=image.naturalHeight) {image.remove();return;}
         frame.classList.add("art-ready");
         image.dataset.dimensions=image.naturalWidth+"×"+image.naturalHeight;
     };
@@ -160,7 +196,7 @@ function placeCards(container, next) {
     });
 }
 
-function renderCards(withMotion=true) {
+function renderCards(withMotion=true,moveCards=false) {
     const term=$("search").value.trim().toLowerCase();
     const matches=state.titles.filter(t=>
         (state.view!=="watchlist"||t.watch_status)&&
@@ -174,7 +210,7 @@ function renderCards(withMotion=true) {
     });
     const gallery=$("gallery");
     const previous=new Map([...gallery.querySelectorAll(".card")].map(card=>[card,card.getBoundingClientRect()]));
-    for(const card of previous.keys()) card.getAnimations().forEach(animation=>animation.cancel());
+    for(const card of previous.keys()) cancelMotion(card);
     const sections=[];
     const next=[];
     for(const [key,label] of Object.entries(categoryLabels)) {
@@ -208,14 +244,20 @@ function renderCards(withMotion=true) {
         sections.push(section);
     }
     placeCards(gallery,sections);
+    for(const section of sections) {
+        if(revealed.has(section)) continue;
+        revealed.add(section);
+        window.Motion?.inView(section.firstElementChild,heading=>{animate(heading,enter);});
+    }
     if(withMotion&&!reduced.matches) {
         next.forEach((card,index)=>{
             const before=previous.get(card);
             const after=card.getBoundingClientRect();
+            if(after.bottom<0||after.top>window.innerHeight) return;
             if(before) {
                 const dx=before.left-after.left,dy=before.top-after.top;
-                if(dx||dy) animate(card,[{transform:"translate("+dx+"px,"+dy+"px)"},{transform:"none"}]);
-            } else animate(card,[{opacity:0,transform:"translateY(12px)"},{opacity:1,transform:"none"}],{delay:Math.min(index*18,90)});
+                if(moveCards&&(dx||dy)) animate(card,[{transform:"translate("+dx+"px,"+dy+"px)"},{transform:"none"}]);
+            } else animate(card,[{opacity:.55},{opacity:1}],{delay:Math.min(index*12,60)});
         });
     }
     $("result-count").textContent=matches.length+(matches.length===1?" title":" titles");
@@ -232,23 +274,38 @@ async function toggleWatch(title) {
 }
 async function setView(view) {
     if(view!=="catalog"&&!requireAccount()) return;
+    if(view===(pendingView||state.view)) return;
+    const request=++viewRequest;
+    pendingView=view;
+    const library=$("library");
+    const exit=animate(library,[{opacity:Number(getComputedStyle(library).opacity)},{opacity:.25}],{duration:150,hold:true});
+    if(exit) await exit;
+    if(request!==viewRequest) return;
+    pendingView=null;
     state.view=view;
     for(const control of document.querySelectorAll("[data-view]")) control.setAttribute("aria-pressed",String(control.dataset.view===view));
-    $("hero").hidden=view!=="catalog";
-    $("library-heading").textContent={catalog:"The collection",watchlist:"Your watchlist",reviews:"Your reviews",admin:"Catalog workspace"}[view];
-    $("library-kicker").textContent={catalog:"Find your next watch",watchlist:"Pick up where you left off",reviews:"Your perspective",admin:"Keep ScreenShelf up to date"}[view];
+    $("hero").hidden=view!=="catalog"||!$("featured-title").textContent;
+    $("library-heading").textContent={catalog:"Browse catalog",watchlist:"Your watchlist",reviews:"Your reviews",admin:"Catalog workspace"}[view];
     $("catalog-tools").hidden=!["catalog","watchlist"].includes(view);
     $("gallery").hidden=$("catalog-tools").hidden;
     $("review-history").hidden=view!=="reviews";
     $("admin-workspace").hidden=view!=="admin";
     $("empty").hidden=true;
-    $("result-count").textContent="";
+    const loadsContent=view==="reviews"||view==="admin";
+    $("result-count").textContent=loadsContent?"Loading…":"";
+    if(view==="reviews") $("review-history").replaceChildren();
+    if(view==="admin") $("admin-rows").replaceChildren();
+    skeleton($("view-loading"),loadsContent);
+    animate(library,enter);
     try {
         if(view==="reviews") await showHistory();
         else if(view==="admin") await loadAdmin();
-        else renderCards();
-    } catch(error){notify(error.message);}
-    animate($("library"),[{opacity:.2,transform:"translateY(8px)"},{opacity:1,transform:"none"}]);
+        else renderCards(false);
+    } catch(error){
+        if(request===viewRequest) {$("result-count").textContent="Unavailable";notify(error.message);}
+    } finally {
+        if(request===viewRequest) skeleton($("view-loading"),false);
+    }
 }
 for(const control of document.querySelectorAll("[data-view]")) control.onclick=()=>setView(control.dataset.view);
 for(const control of document.querySelectorAll("[data-filter]")) control.onclick=()=>{
@@ -257,7 +314,7 @@ for(const control of document.querySelectorAll("[data-filter]")) control.onclick
     renderCards();
 };
 $("search").oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>renderCards(),100);};
-$("sort").onchange=()=>renderCards();
+$("sort").onchange=()=>renderCards(true,true);
 document.addEventListener("keydown",event=>{
     if(event.key==="/"&&!document.querySelector("dialog[open]")&&!event.target.matches("input,textarea,select")) {
         event.preventDefault();$("search").focus();
@@ -294,7 +351,7 @@ $("account-switch").onclick=()=>showAccount(state.accountMode==="login"?"registe
 $("account-form").onsubmit=async event=>{
     event.preventDefault();
     const form=event.currentTarget,submit=$("account-submit");
-    submit.disabled=true;
+    setPending(submit,true);
     try {
         await api(state.accountMode==="profile"?"profile":state.accountMode,state.accountMode==="profile"?"PATCH":"POST",Object.fromEntries(new FormData(form)));
         await loadSession();await refreshCatalog();
@@ -302,7 +359,7 @@ $("account-form").onsubmit=async event=>{
         if(state.active) renderDetail();
         notify(state.accountMode==="profile"?"Profile updated.":"Welcome, "+state.user.username+".");
     } catch(error) {form.querySelector(".form-error").textContent=error.message;}
-    finally {submit.disabled=false;}
+    finally {setPending(submit,false);}
 };
 $("logout").onclick=()=>busy($("logout"),async()=>{
     await api("logout","POST");
@@ -321,7 +378,7 @@ async function showDetails(title) {
     const source=window.screenShelfArtwork[title.name];
     $("poster-source").hidden=!source;
     if(source) $("poster-source").href=source.source||source.url;
-    $("panel-overview").textContent="Loading title details…";
+    skeleton($("panel-overview"),true);
     $("panel-progress").replaceChildren();
     $("panel-reviews").replaceChildren();
     $("detail-save").disabled=true;
@@ -394,7 +451,7 @@ function renderDetail() {
     const t=state.active,d=state.detail;
     $("detail-rating").textContent=rating(t)+" · "+t.review_count+" reviews";
     $("detail-save").disabled=false;
-    $("detail-save").textContent=t.watch_status?"✓ In your watchlist":"＋ Add to watchlist";
+    $("detail-save").textContent=t.watch_status?"Manage progress":"＋ Add to watchlist";
     const overview=$("panel-overview");overview.replaceChildren();
     if(t.genres.length)overview.append(section("Genres",[[t.genres.join(" · "),""]]));
     if(d.credits.length)overview.append(section("Cast & crew",d.credits.map(c=>[c.name,c.character_name||c.role_type])));
@@ -407,7 +464,15 @@ function renderDetail() {
     if(!overview.children.length)overview.append(el("p","More information will appear as the catalog is updated.","muted"));
     renderProgress();renderReviews();
 }
-$("detail-save").onclick=()=>busy($("detail-save"),()=>toggleWatch(state.active));
+$("detail-save").onclick=()=>{
+    if(state.active.watch_status) {
+        selectTab("progress");
+        $("tab-progress").focus();
+        $("tab-progress").scrollIntoView({block:"nearest"});
+        return;
+    }
+    return busy($("detail-save"),()=>toggleWatch(state.active));
+};
 function renderProgress() {
     const panel=$("panel-progress");panel.replaceChildren();
     if(!state.user) {panel.append(el("p","Sign in to track your viewing."),button("Sign in",()=>showAccount("login"),"gold"));return;}
@@ -418,13 +483,17 @@ function renderProgress() {
     ]);
     const {error,submit}=formFooter(form,"Save progress");
     form.onsubmit=async event=>{
-        event.preventDefault();submit.disabled=true;
+        event.preventDefault();setPending(submit,true);
         const values=Object.fromEntries(new FormData(form));
         values.last_episode_id=values.last_episode_id?Number(values.last_episode_id):null;
         try {await api("watchlist/"+title.title_id,"PUT",values);await refreshCatalog();notify("Progress saved.");}
         catch(problem){error.textContent=problem.message;}
-        finally{submit.disabled=false;}
+        finally{setPending(submit,false);}
     };
+    if(title.watch_status) {
+        const remove=button("Remove from watchlist",()=>busy(remove,()=>toggleWatch(state.active)),"text-button danger");
+        form.append(remove);
+    }
     panel.append(form);
 }
 function reviewCard(review) {
@@ -442,13 +511,13 @@ function renderReviews() {
         field(form,"Your thoughts (optional)","comment","textarea",own?.comment||"").maxLength=3000;
         const {error,submit}=formFooter(form,own?"Update review":"Publish review");
         form.onsubmit=async event=>{
-            event.preventDefault();submit.disabled=true;
+            event.preventDefault();setPending(submit,true);
             const values=Object.fromEntries(new FormData(form));values.rating=Number(values.rating);
             try {
                 await api("reviews/"+state.active.title_id,own?"PATCH":"POST",values);
                 await reloadReviews();notify("Your review is saved.");
             } catch(problem){error.textContent=problem.message;}
-            finally{submit.disabled=false;}
+            finally{setPending(submit,false);}
         };
         if(own)form.append(button("Delete my review",async()=>{
             if(!await confirmRemoval("Your review and rating will be removed."))return;
@@ -466,7 +535,9 @@ async function reloadReviews() {
     await refreshCatalog();state.detail=await api("titles/"+id);renderDetail();
 }
 async function showHistory() {
+    const request=viewRequest;
     const reviews=await api("reviews");
+    if(request!==viewRequest||state.view!=="reviews") return;
     const list=$("review-history");list.replaceChildren();
     for(const review of reviews) {
         const card=reviewCard({...review,username:review.title_name});
@@ -490,7 +561,10 @@ const labels={title_id:"Title",person_id:"Person",role_type:"Role",is_anime:"Ani
 function labelFor(name){return labels[name]||name.replaceAll("_"," ").replace(/^./,s=>s.toUpperCase());}
 async function loadAdmin() {
     const name=$("admin-resource").value,definition=resources[name];
-    state.adminRows=await api("admin/"+name);
+    const request=++adminRequest;
+    const records=await api("admin/"+name);
+    if(request!==adminRequest||state.view!=="admin"||(pendingView&&pendingView!=="admin")) return;
+    state.adminRows=records;
     $("admin-add").hidden=["users","reviews"].includes(name);
     $("result-count").textContent=state.adminRows.length+" records";
     const header=el("tr");
@@ -541,7 +615,7 @@ async function editRecord(record) {
     }
     const {error,submit}=formFooter(form,record?"Save changes":"Create record");
     form.onsubmit=async event=>{
-        event.preventDefault();submit.disabled=true;
+        event.preventDefault();setPending(submit,true);
         const values=Object.fromEntries(new FormData(form));
         for(const [name,type] of Object.entries(definition.fields)) {
             if(type==="checkbox")values[name]=form.elements[name].checked;
@@ -552,7 +626,7 @@ async function editRecord(record) {
             await api("admin/"+resource+(record?"/"+record[definition.key]:""),record?"PATCH":"POST",values);
             await refreshCatalog();await loadAdmin();await closeDialog($("editor"));notify("Record saved.");
         }catch(problem){error.textContent=problem.message;}
-        finally{submit.disabled=false;}
+        finally{setPending(submit,false);}
     };
     openDialog($("editor"));
 }
@@ -566,24 +640,30 @@ async function editGenres(record) {
         }
         const {error,submit}=formFooter(form,"Save genres");
         form.onsubmit=async event=>{
-            event.preventDefault();submit.disabled=true;
+            event.preventDefault();setPending(submit,true);
             try {
                 const genre_ids=new FormData(form).getAll("genre_ids").map(Number);
                 await api("admin/title-genres/"+title.title_id,"PUT",{genre_ids});
                 await refreshCatalog();await closeDialog($("editor"));notify("Genres updated.");
             }catch(problem){error.textContent=problem.message;}
-            finally{submit.disabled=false;}
+            finally{setPending(submit,false);}
         };
         openDialog($("editor"));
     }catch(error){notify(error.message);}
 }
 async function boot() {
+    $("empty").hidden=true;
+    skeleton($("view-loading"),true);
     try {
         await loadSession();await refreshCatalog();
         const featured=state.titles.find(t=>t.name==="Inception")||state.titles[0];
         $("hero").hidden=!featured;
         if(featured) {
             artwork($("hero-art"),featured,true);
+            $("featured-title").textContent=featured.name;
+            $("featured-meta").textContent=[featured.release_year,type(featured),...featured.genres].filter(Boolean).join(" · ");
+            $("featured-description").textContent=featured.synopsis||"";
+            $("featured-description").hidden=!featured.synopsis;
             $("featured-button").disabled=false;
             $("featured-button").onclick=()=>showDetails(state.titles.find(t=>t.title_id===featured.title_id));
         }
@@ -591,6 +671,8 @@ async function boot() {
         $("hero").hidden=true;$("result-count").textContent="Unavailable";
         $("empty").hidden=false;$("empty").textContent=error.message;
         $("empty").append(button("Try again",boot));
+    } finally {
+        skeleton($("view-loading"),false);
     }
 }
 boot();

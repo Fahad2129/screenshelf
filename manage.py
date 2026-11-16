@@ -35,4 +35,5 @@ with connect() as connection:
         connection.execute((root/"database/application.sql").read_text(encoding="utf-8-sig"))
         connection.execute((root/"database/seed.sql").read_text(encoding="utf-8-sig"))
         connection.execute((root/"database/seed_expansion.sql").read_text(encoding="utf-8-sig"))
+        connection.execute((root/"database/seed_popular_titles.sql").read_text(encoding="utf-8-sig"))
         print("Schema, application views, and seed are ready.")

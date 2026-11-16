@@ -5,6 +5,7 @@
 <meta name="theme-color" content="#0b0b0d"><title>ScreenShelf</title>
 <link rel="stylesheet" href="{{ url_for('static',filename='screen.css') }}">
 <script defer src="{{ url_for('static',filename='artwork.js') }}"></script>
+<script defer src="{{ url_for('static',filename='vendor/motion-14.14.0.js') }}"></script>
 <script defer src="{{ url_for('static',filename='screen.js') }}"></script>
 </head>
 <body>
@@ -19,18 +20,18 @@
 <button id="account-button" class="outline">Sign in</button>
 </header>
 <main class="shell">
-<section class="hero" id="hero">
+<section class="hero" id="hero" hidden aria-labelledby="featured-title">
 <div class="hero-content">
-<p class="eyebrow">The ScreenShelf selection</p>
-<h1>Your next<br>great story.</h1>
-<p class="hero-description">Discover a film. Find your next series.<br>Keep every chapter in one place.</p>
-<button id="featured-button" class="gold" disabled>Explore Inception <span aria-hidden="true">↗</span></button>
+<p class="eyebrow">Featured title</p>
+<h1 id="featured-title"></h1>
+<p class="hero-meta" id="featured-meta"></p>
+<p class="hero-description" id="featured-description" hidden></p>
+<div class="actions"><button id="featured-button" class="gold" disabled>View details <span aria-hidden="true">↗</span></button><a class="outline browse-link" href="#library">Browse catalog <span aria-hidden="true">↓</span></a></div>
 </div>
-<div class="hero-art" id="hero-art" aria-label="Inception theatrical poster"></div>
-<div class="hero-caption"><span>FEATURED</span> Inception <span>2010 · Christopher Nolan</span></div>
+<div class="hero-art" id="hero-art"></div>
 </section>
-<section id="library">
-<div class="section-heading"><div><p class="eyebrow" id="library-kicker">Find your next watch</p><h2 id="library-heading">The collection</h2></div><span id="result-count" role="status">Loading…</span></div>
+<section id="library" tabindex="-1" aria-labelledby="library-heading">
+<div class="section-heading"><h2 id="library-heading">Browse catalog</h2><span id="result-count" role="status">Loading…</span></div>
 <div class="toolbar" id="catalog-tools">
 <div class="filters" aria-label="Filter titles">
 <button data-filter="all" aria-pressed="true">All titles</button><button data-filter="movies" aria-pressed="false">Movies</button><button data-filter="series" aria-pressed="false">TV Series</button><button data-filter="anime" aria-pressed="false">Anime</button>
@@ -39,6 +40,8 @@
 <select id="sort" aria-label="Sort catalog"><option value="name">Title A–Z</option><option value="new">Newest first</option><option value="rating">Highest rated</option></select></div>
 </div>
 <div id="gallery"></div><div id="empty" class="empty" hidden></div>
+<template id="loading-template"><div class="loading-skeleton" aria-hidden="true"><i></i><i></i><i></i></div></template>
+<div id="view-loading" aria-hidden="true"></div>
 <div id="review-history" hidden></div>
 <div id="admin-workspace" hidden>
 <div class="toolbar"><label>Manage <select id="admin-resource"><option value="titles">Titles</option><option value="episodes">Episodes</option><option value="genres">Genres</option><option value="people">People</option><option value="credits">Credits</option><option value="box-office">Box office</option><option value="users">Users</option><option value="reviews">Review moderation</option></select></label><button id="admin-add" class="gold">Add record</button></div>

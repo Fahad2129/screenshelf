@@ -52,6 +52,7 @@ Create a database called screenshelf, then run these files in order through pgAd
 2. database/application.sql (safe to repeat).
 3. database/seed.sql (safe to repeat).
 4. database/seed_expansion.sql (safe to repeat).
+5. database/seed_popular_titles.sql (safe to repeat).
 
 For the original matterdaddy installation, database/rename_schema.sql renames its schema and repairs the trigger search path. Rename the database separately in pgAdmin, then run application.sql and seed.sql.
 
@@ -72,4 +73,4 @@ docs/schema.md contains the updated Crow's Foot ERD and relational schema.
 docs/queries.md explains SQL by screen.
 docs/demo.md gives the 2–3-minute demonstration script.
 
-Poster files load directly from their online sources and require internet access. They are checked for a portrait aspect ratio of 0.62–0.72, displayed with object-fit contain, and never stretched. A title placeholder appears if a source is unavailable.
+Poster files load directly from their online sources and require internet access. Portrait posters keep their original proportions inside a fixed 2:3 frame. A title placeholder appears if a source is unavailable.
