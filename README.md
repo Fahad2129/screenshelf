@@ -53,6 +53,8 @@ Create a database called screenshelf, then run these files in order through pgAd
 3. database/seed.sql (safe to repeat).
 4. database/seed_expansion.sql (safe to repeat).
 5. database/seed_popular_titles.sql (safe to repeat).
+6. database/seed_enrichment.sql (safe to repeat).
+7. database/seed_crew.sql (safe to repeat).
 
 For the original matterdaddy installation, database/rename_schema.sql renames its schema and repairs the trigger search path. Rename the database separately in pgAdmin, then run application.sql and seed.sql.
 

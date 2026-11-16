@@ -454,7 +454,10 @@ function renderDetail() {
     $("detail-save").textContent=t.watch_status?"Manage progress":"＋ Add to watchlist";
     const overview=$("panel-overview");overview.replaceChildren();
     if(t.genres.length)overview.append(section("Genres",[[t.genres.join(" · "),""]]));
-    if(d.credits.length)overview.append(section("Cast & crew",d.credits.map(c=>[c.name,c.character_name||c.role_type])));
+    const cast=d.credits.filter(credit=>credit.character_name);
+    const crew=d.credits.filter(credit=>!credit.character_name);
+    if(crew.length)overview.append(section("Key crew",crew.map(credit=>[credit.name,credit.role_type])));
+    if(cast.length)overview.append(section("Cast",cast.map(credit=>[credit.name,credit.character_name])));
     if(d.box_office.length) {
         overview.append(section("Box office",d.box_office.map(b=>[
             b.region,Number(b.gross_amount).toLocaleString()+" "+b.currency+" · "+(b.as_of_date?"As of "+b.as_of_date:"Reporting date unavailable"),b.source
@@ -666,6 +669,9 @@ async function boot() {
             $("featured-description").hidden=!featured.synopsis;
             $("featured-button").disabled=false;
             $("featured-button").onclick=()=>showDetails(state.titles.find(t=>t.title_id===featured.title_id));
+            $("hero-art").disabled=false;
+            $("hero-art").setAttribute("aria-label","View details for "+featured.name);
+            $("hero-art").onclick=$("featured-button").onclick;
         }
     }catch(error) {
         $("hero").hidden=true;$("result-count").textContent="Unavailable";

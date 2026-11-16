@@ -78,6 +78,10 @@ textarea{min-height:100px;resize:vertical}.form-error{color:#ffc6ba;font-size:.8
 .catalog-category>h3{margin-bottom:14px}
 .genre-row>h4{color:#d8cebc}
 .title-button{overflow-wrap:anywhere}
+.title-button:active:not(:disabled){transform:none}
+.title-button::after{z-index:1}
+.card .save-button{z-index:2}
+.hero-art[type=button]{padding:0;color:inherit}
 .title-button:focus-visible::after{outline:2px solid var(--gold);outline-offset:-3px}
 .art-ready>span{visibility:hidden}
 .save-button,.close-button{width:44px;height:44px}
