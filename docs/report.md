@@ -135,7 +135,7 @@ See queries.md for endpoint mappings, actual SQL patterns, purpose, and CRUD cla
 
 ## 7. Sample data and validation
 
-The combined seeds contain 748 titles (251 movies, 254 live-action series, and 243 anime titles), 686 episodes, 4,711 credits, and four regional box office rows. Each title has a synopsis or short synopsis excerpt and selected credits. The latest 600 titles include film directors, lead television cast, and available Japanese voice cast and anime staff. Chernobyl has all five episodes. Newly added TV series have up to three sample episodes for progress tracking. [The Movies Dataset](https://www.kaggle.com/datasets/rounakbanik/the-movies-dataset) · [TVmaze](https://www.tvmaze.com/api) · [AniList](https://anilist.co/)
+The combined seeds contain 1,348 titles (451 movies, 454 scripted TV series, and 443 anime titles), 1,274 episodes, 8,504 credits, and four regional box office rows. The two 600-title expansions include synopsis excerpts, film directors, lead television cast, and available Japanese voice cast and anime staff. Chernobyl has all five episodes. Added TV series have up to three sample episodes for progress tracking. [The Movies Dataset](https://www.kaggle.com/datasets/rounakbanik/the-movies-dataset) · [TVmaze](https://www.tvmaze.com/api) · [AniList](https://anilist.co/)
 
 The integration suite uses a separate verification database. It covers registration, password hashing, login, logout, CSRF enforcement, member/admin separation, profile updates, watchlist upserts and deletion, cross-title episode rejection, review creation/edit/deletion, duplicates, rating bounds, ownership, trigger averages, and admin resource CRUD. It cleans up its test accounts and catalog records.
 
