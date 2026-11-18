@@ -1,0 +1,22 @@
+-- Run as the schema owner with CREATEROLE after setup.
+BEGIN;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'screenshelf_runtime') THEN
+        CREATE ROLE screenshelf_runtime NOLOGIN;
+    END IF;
+END;
+$$;
+
+GRANT USAGE ON SCHEMA screenshelf TO screenshelf_runtime;
+GRANT SELECT ON screenshelf.catalog, screenshelf.review_history TO screenshelf_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    screenshelf.title, screenshelf.episode, screenshelf.genre, screenshelf.title_genre,
+    screenshelf.person, screenshelf.credit, screenshelf.box_office,
+    screenshelf.review, screenshelf.watchlist_entry TO screenshelf_runtime;
+GRANT SELECT, DELETE ON screenshelf.users TO screenshelf_runtime;
+GRANT INSERT (username,email,password_hash), UPDATE (username,email,country) ON
+    screenshelf.users TO screenshelf_runtime;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA screenshelf TO screenshelf_runtime;
+GRANT EXECUTE ON PROCEDURE screenshelf.add_review(bigint,bigint,integer,text) TO screenshelf_runtime;
+COMMIT;

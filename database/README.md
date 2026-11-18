@@ -9,6 +9,7 @@ Follow the root README.md for reproducible setup, PostgreSQL configuration, and 
 - seed_popular_titles.sql adds 30 movies, 30 live-action series, and 30 anime titles, with sample episodes for selected series.
 - seed_enrichment.sql fills missing synopses and adds selected cast and voice credits.
 - seed_crew.sql adds selected directors, creators, writers, composers, and other production credits.
+- seed_catalog_600.sql adds 200 movies, 200 scripted TV series, and 200 anime titles with synopsis excerpts, runtimes, genres, and selected credits. TV series include up to three sample episodes. Sources include [The Movies Dataset](https://www.kaggle.com/datasets/rounakbanik/the-movies-dataset), [TVmaze](https://www.tvmaze.com/api), and [AniList](https://anilist.co/).
 - rename_schema.sql migrates the original matterdaddy schema to screenshelf.
 
 The original data sources are preserved in seed.sql and the source links on title pages. Episode metadata for the added series comes from TVmaze under CC BY-SA. The Numbers supplies the regional box office totals for Spirited Away and Princess Mononoke. Reporting cutoffs are unknown for these rows, so as_of_date remains NULL and retrieved_on records the lookup date.

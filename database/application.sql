@@ -1,4 +1,6 @@
 BEGIN;
+CREATE INDEX IF NOT EXISTS catalog_title_name_idx ON screenshelf.title (name, title_id);
+CREATE INDEX IF NOT EXISTS credit_person_title_idx ON screenshelf.credit (person_id, title_id);
 CREATE OR REPLACE VIEW screenshelf.catalog AS
 SELECT t.*,
     ARRAY(SELECT g.genre_name FROM screenshelf.genre g

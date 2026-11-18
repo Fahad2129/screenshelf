@@ -7,12 +7,22 @@ let detailRequest;
 let toastTimer;
 let searchTimer;
 let viewRequest=0;
-let pendingView;
 let adminRequest=0;
-const motion = {duration:280,ease:[.22,1,.36,1]};
+const motion = {duration:240,ease:[.22,1,.36,1]};
 const animations=new Map();
-const revealed=new WeakSet();
-const enter=[{opacity:0,transform:"translateY(8px)"},{opacity:1,transform:"none"}];
+const enter=[{opacity:.65,transform:"translateY(6px)"},{opacity:1,transform:"none"}];
+const fadeIn=[{opacity:.72},{opacity:1}];
+const topbar=document.querySelector(".topbar");
+new ResizeObserver(()=>{
+    document.documentElement.style.setProperty("--topbar-height",topbar.offsetHeight+"px");
+}).observe(topbar);
+const shelfReveal=new IntersectionObserver(entries=>{
+    for(const entry of entries) {
+        if(!entry.isIntersecting) continue;
+        shelfReveal.unobserve(entry.target);
+        animate(entry.target,enter,{duration:260});
+    }
+},{threshold:.15});
 
 function el(tag,text="",className="") {
     const item=document.createElement(tag);
@@ -72,21 +82,21 @@ function animate(element,frames,options={}) {
 reduced.addEventListener("change",()=>{
     if(reduced.matches) for(const {animation} of animations.values()) animation.complete();
 });
-function skeleton(target,loading) {
-    target.replaceChildren(...(loading?[$("loading-template").content.cloneNode(true)]:[]));
+function skeleton(target,loading,template="loading-template") {
+    target.replaceChildren(...(loading?[$(template).content.cloneNode(true)]:[]));
 }
 function openDialog(dialog) {
     dialog.returnFocus=document.activeElement;
     dialog.showModal();
     document.documentElement.classList.add("modal-open");
-    animate(dialog,[{opacity:0,transform:"translateY(22px) scale(.985)"},{opacity:1,transform:"none"}]);
+    animate(dialog,[{opacity:.15,transform:"translateY(12px) scale(.99)"},{opacity:1,transform:"none"}],{duration:245});
 }
 async function closeDialog(dialog) {
-    if(dialog.dataset.closing) return;
+    if(!dialog.open||dialog.dataset.closing) return;
     dialog.dataset.closing="true";
     const style=getComputedStyle(dialog);
     const from={opacity:style.opacity,transform:style.transform};
-    const animation=animate(dialog,[from,{opacity:0,transform:"translateY(10px) scale(.99)"}],{duration:170,ease:"easeIn",hold:true});
+    const animation=animate(dialog,[from,{opacity:0,transform:"translateY(8px) scale(.995)"}],{duration:165,ease:[.4,0,.85,.6],hold:true});
     if(animation) await animation;
     dialog.close();
     cancelMotion(dialog);
@@ -105,32 +115,44 @@ for(const dialog of document.querySelectorAll("dialog")) {
 }
 function confirmRemoval(message) {
     $("confirm-message").textContent=message;
-    openDialog($("confirmation"));
+    const dialog=$("confirmation");
+    openDialog(dialog);
     return new Promise(resolve=>{
-        $("confirmation").addEventListener("close",()=>resolve(false),{once:true});
-        $("confirm-cancel").onclick=()=>closeDialog($("confirmation"));
-        $("confirm-yes").onclick=()=>{resolve(true);closeDialog($("confirmation"));};
+        let approved=false;
+        dialog.addEventListener("close",()=>resolve(approved),{once:true});
+        $("confirm-cancel").onclick=()=>closeDialog(dialog);
+        $("confirm-yes").onclick=()=>{
+            if(dialog.dataset.closing) return;
+            approved=true;
+            closeDialog(dialog);
+        };
     });
 }
-function artwork(frame,title,eager=false) {
+function artwork(frame,title,eager=false,onReady) {
     frame.classList.remove("art-ready");
     frame.replaceChildren(el("span",title.name));
-    const source=window.screenShelfArtwork[title.name];
-    if(!source) return;
+    const source=window.screenShelfArtwork[title.title_id]||window.screenShelfArtwork[title.name];
+    if(!source) {onReady?.();return;}
     const image=new Image();
     image.alt=title.name+" promotional poster";
     image.loading=eager?"eager":"lazy";
     image.decoding="async";
     image.referrerPolicy="no-referrer";
-    image.onload=()=>{
+    const ready=()=>{
         if(image.parentElement!==frame) return;
-        if(image.naturalWidth>=image.naturalHeight) {image.remove();return;}
-        frame.classList.add("art-ready");
-        image.dataset.dimensions=image.naturalWidth+"×"+image.naturalHeight;
+        image.onload=null;
+        image.onerror=null;
+        if(image.naturalWidth>0&&image.naturalWidth<image.naturalHeight) {
+            frame.classList.add("art-ready");
+            image.dataset.dimensions=image.naturalWidth+"×"+image.naturalHeight;
+        } else image.remove();
+        onReady?.();
     };
-    image.onerror=()=>image.remove();
+    image.onload=ready;
+    image.onerror=ready;
     image.src=source.url;
     frame.append(image);
+    if(image.complete) ready();
 }
 function type(title) {return (title.is_anime?"Anime · ":"")+title.format;}
 function rating(title) {return title.avg_rating?"★ "+Number(title.avg_rating).toFixed(1)+" / 10":"No ratings yet";}
@@ -140,23 +162,212 @@ async function loadSession() {
     $("account-button").textContent=state.user?state.user.username:"Sign in";
     $("admin-nav").hidden=state.user?.role!=="Admin";
 }
-async function refreshCatalog() {
-    state.titles=await api("titles");
-    $("watch-count").textContent=state.titles.filter(t=>t.watch_status).length||"";
-    if(state.active) state.active=state.titles.find(t=>t.title_id===state.active.title_id);
-    renderCards(false);
+let catalogPage=1;
+let catalogRequest;
+let personFilter;
+let genreFilter;
+let watchStatus;
+let showAllTitles=false;
+const browsingContexts=new Map();
+const resultsGrid=el("div","","gallery results-grid");
+const catalogParameters=["category","genre","q","sort","page","person","mode"];
+function readCatalogLocation() {
+    const params=new URLSearchParams(location.search);
+    const category=params.get("category");
+    state.filter=["movies","series","anime"].includes(category)?category:"all";
+    genreFilter=params.get("genre")?.slice(0,150)||null;
+    $("search").value=(params.get("q")||"").slice(0,150);
+    const sort=params.get("sort");
+    $("sort").value=["new","rating"].includes(sort)?sort:"name";
+    catalogPage=Math.max(1,Math.min(10000,Math.trunc(Number(params.get("page")))||1));
+    const person=params.get("person");
+    personFilter=person&&/^-?\d+$/.test(person)?person:null;
+    showAllTitles=params.get("mode")==="all";
+    updateCategoryControls();
 }
-function requireAccount() {
+function updateCatalogLocation(method) {
+    if(state.view!=="catalog") return;
+    const url=new URL(location.href);
+    for(const key of catalogParameters) url.searchParams.delete(key);
+    const filters={
+        category:state.filter==="all"?"":state.filter,
+        genre:genreFilter,q:$("search").value.trim(),
+        sort:$("sort").value==="name"?"":$("sort").value,
+        person:personFilter,mode:showAllTitles?"all":"",
+        page:catalogPage>1?catalogPage:null
+    };
+    for(const [key,value] of Object.entries(filters)) if(value) url.searchParams.set(key,value);
+    if(url.href!==location.href) history[method](history.state,"",url.href);
+}
+window.addEventListener("popstate",()=>{
+    if(state.view!=="catalog") return;
+    clearTimeout(searchTimer);
+    readCatalogLocation();
+    requestCatalog();
+});
+function updateCategoryControls() {
+    for(const control of document.querySelectorAll("[data-filter]")) {
+        control.setAttribute("aria-pressed",String(control.dataset.filter===state.filter));
+    }
+}
+function resetFilters() {
+    state.filter="all";
+    personFilter=null;
+    genreFilter=null;
+    watchStatus=null;
+    catalogPage=1;
+    $("search").value="";
+    $("sort").value="name";
+    updateCategoryControls();
+    $("search").focus({preventScroll:true});
+    requestCatalog("pushState");
+}
+async function refreshCatalog(landing) {
+    if(state.active) {
+        const id=state.active.title_id;
+        const detail=await api("titles/"+id);
+        if(state.active?.title_id===id) {state.active=detail.title;state.detail=detail;}
+    }
+    if(!["catalog","watchlist"].includes(state.view)) return;
+    catalogRequest?.abort();
+    const controller=new AbortController();
+    catalogRequest=controller;
+    const params=new URLSearchParams({q:personFilter?"":$("search").value, category:state.filter,
+        sort:$("sort").value,page:catalogPage,watchlist:state.view==="watchlist"?"1":"0"});
+    if(personFilter) params.set("person",personFilter);
+    if(genreFilter) params.set("genre",genreFilter);
+    if(watchStatus&&state.view==="watchlist") params.set("status",watchStatus);
+    const browseMode=state.view==="catalog"&&!personFilter&&!genreFilter&&!$("search").value.trim()&&$("sort").value==="name";
+    $("active-genre").hidden=!genreFilter;
+    $("active-genre-name").textContent=genreFilter||"";
+    if(browseMode&&!showAllTitles) params.set("shelves","1");
+    $("browse-mode").hidden=!browseMode;
+    $("browse-mode").textContent=showAllTitles?"Browse by genre":"View all titles";
+    const gallery=$("gallery");
+    gallery.setAttribute("aria-busy","true");
+    try {
+        const result=await api("catalog?"+params,"GET",undefined,controller.signal);
+        const landed=landing&&await landing;
+        if(controller.signal.aborted||catalogRequest!==controller||gallery.hidden) return;
+        const pages=Math.max(1,Math.ceil(result.total/result.page_size));
+        if(catalogPage>pages) {
+            catalogPage=pages;
+            updateCatalogLocation("replaceState");
+            return await refreshCatalog();
+        }
+        state.titles=result.shelves.length?result.shelves:result.items;
+        $("watch-count").textContent=result.dashboard.reduce((sum,row)=>sum+row.total,0)||"";
+        $("watch-summary").hidden=state.view!=="watchlist";
+        const focusedStatus=document.activeElement?.dataset.watchStatus;
+        $("watch-summary").replaceChildren(...["All statuses","Plan to Watch","Watching","Completed","Dropped"].map(status=>{
+            const selected=status==="All statuses"?null:status;
+            const total=selected?result.dashboard.find(row=>row.status===status)?.total||0:
+                result.dashboard.reduce((sum,row)=>sum+row.total,0);
+            const control=button(status+" · "+total,()=>{
+                watchStatus=selected;catalogPage=1;requestCatalog();
+            });
+            control.dataset.watchStatus=status;
+            control.setAttribute("aria-pressed",String((watchStatus||null)===selected));
+            if(focusedStatus===status) requestAnimationFrame(()=>control.focus({preventScroll:true}));
+            return control;
+        }));
+        renderCards();
+        skeleton($("view-loading"),false);
+        $("result-count").textContent=result.total+(result.total===1?" title":" titles");
+        $("catalog-pages").hidden=pages===1||result.shelves.length>0;
+        $("page-label").textContent="Page "+catalogPage+" of "+pages;
+        $("page-prev").disabled=catalogPage===1;
+        $("page-next").disabled=catalogPage>=pages;
+        if(landed) $("library").scrollIntoView({block:"start",behavior:"instant"});
+    } catch(error) {
+        if(error.name!=="AbortError") throw error;
+    } finally {
+        if(catalogRequest===controller) gallery.removeAttribute("aria-busy");
+    }
+}
+function requestCatalog(historyMethod,landing) {
+    clearTimeout(searchTimer);
+    if(historyMethod) updateCatalogLocation(historyMethod);
+    refreshCatalog(landing).catch(error=>notify(error.message));
+}
+let cancelCatalogScroll;
+function scrollToCatalog({focus=true,wait=false}={}) {
+    cancelCatalogScroll?.();
+    const library=$("library");
+    if(focus) library.focus({preventScroll:true});
+    const margin=parseFloat(getComputedStyle(library).scrollMarginTop)||0;
+    const root=document.scrollingElement;
+    const target=window.scrollY+library.getBoundingClientRect().top-margin;
+    const destination=Math.max(0,Math.min(target,root.scrollHeight-root.clientHeight));
+    const willScroll=!reduced.matches&&Math.abs(destination-window.scrollY)>2;
+    if(!wait||!willScroll||!window.Motion) {
+        window.scrollTo({top:destination,behavior:willScroll&&!wait?"smooth":"instant"});
+        return wait?Promise.resolve(true):null;
+    }
+    return new Promise(resolve=>{
+        const finish=landed=>{
+            window.removeEventListener("wheel",interrupt);
+            window.removeEventListener("touchstart",interrupt);
+            reduced.removeEventListener("change",finishReduced);
+            cancelCatalogScroll=null;
+            resolve(landed);
+        };
+        const interrupt=()=>{animation.stop();finish(false);};
+        const finishReduced=()=>{
+            animation.stop();
+            window.scrollTo({top:destination,behavior:"instant"});
+            finish(true);
+        };
+        const animation=window.Motion.animate(window.scrollY,destination,{
+            duration:Math.min(.54,.31+Math.abs(destination-window.scrollY)/15000),
+            ease:[.32,.1,.26,1],
+            onUpdate:top=>window.scrollTo({top,behavior:"instant"}),
+            onComplete:()=>finish(true)
+        });
+        cancelCatalogScroll=interrupt;
+        window.addEventListener("wheel",interrupt,{passive:true});
+        window.addEventListener("touchstart",interrupt,{passive:true});
+        reduced.addEventListener("change",finishReduced);
+    });
+}
+document.querySelectorAll('a[href="#library"]').forEach(link=>{
+    link.addEventListener("click",event=>{
+        if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey) return;
+        event.preventDefault();
+        if(location.hash!=="#library") history.pushState(history.state,"","#library");
+        scrollToCatalog();
+    });
+});
+function changePage(delta) {
+    catalogPage+=delta;
+    requestCatalog("pushState",scrollToCatalog({wait:true}));
+}
+$("page-prev").onclick=()=>changePage(-1);
+$("page-next").onclick=()=>changePage(1);
+$("clear-genre").onclick=()=>{
+    genreFilter=null;
+    catalogPage=1;
+    $("search").focus({preventScroll:true});
+    requestCatalog("pushState");
+};
+$("browse-mode").onclick=()=>{
+    showAllTitles=!showAllTitles;
+    catalogPage=1;
+    requestCatalog("pushState");
+};
+function requireAccount(reason) {
     if(state.user) return true;
-    showAccount("login");
+    showAccount("login",reason);
     return false;
 }
 function updateCard(card,title) {
     card.titleData=title;
     card.querySelector(".title-button").textContent=title.name;
     card.querySelector(".card-type").textContent=type(title);
-    card.querySelector(".card-meta").textContent=[title.release_year,title.genres[0]].filter(Boolean).join(" · ");
-    card.querySelector(".card-rating").textContent=title.watch_status||rating(title);
+    card.querySelector(".card-meta").textContent=title.release_year||"";
+    const score=card.querySelector(".card-rating");
+    score.textContent=title.watch_status||(title.avg_rating?"★ "+Number(title.avg_rating).toFixed(1):"");
+    score.hidden=!score.textContent;
     const save=card.querySelector(".save-button");
     save.textContent=title.watch_status?"✓":"+";
     save.setAttribute("aria-label",(title.watch_status?"Remove ":"Add ")+title.name+(title.watch_status?" from":" to")+" watchlist");
@@ -174,7 +385,9 @@ function makeCard(title) {
     const copy=el("div","","card-copy");
     const heading=el("h3");
     heading.append(button(title.name,()=>showDetails(card.titleData),"title-button"));
-    copy.append(el("p","","card-type"),heading,el("p","","card-meta"),el("p","","card-rating"));
+    const facts=el("div","","card-facts");
+    facts.append(el("p","","card-meta"),el("p","","card-rating"));
+    copy.append(el("p","","card-type"),heading,facts);
     const save=button("+",()=>busy(save,()=>toggleWatch(card.titleData)),"save-button");
     card.append(poster,copy,save);
     updateCard(card,title);
@@ -188,6 +401,36 @@ function category(title) {
 const categoryLabels={movies:"Movies",series:"TV Series",anime:"Anime"};
 const catalogSections=new Map();
 
+function createShelf(heading, genre) {
+    const shelf=el("div","","gallery shelf-grid");
+    const controls=el("div","","shelf-controls");
+    const previous=button("‹",()=>move(-1),"shelf-arrow");
+    const next=button("›",()=>move(1),"shelf-arrow");
+    previous.setAttribute("aria-label","Scroll "+genre+" left");
+    next.setAttribute("aria-label","Scroll "+genre+" right");
+    function move(direction) {
+        const control=direction<0?previous:next;
+        if(control.getAttribute("aria-disabled")==="true") return;
+        const card=shelf.firstElementChild;
+        if(!card) return;
+        const gap=parseFloat(getComputedStyle(shelf).columnGap)||0;
+        const step=card.offsetWidth+gap;
+        const count=Math.max(1,Math.floor((shelf.clientWidth+gap)/step));
+        shelf.scrollBy({left:direction*count*step,behavior:reduced.matches?"instant":"smooth"});
+    }
+    function sync() {
+        const end=shelf.scrollWidth-shelf.clientWidth;
+        controls.hidden=end<2;
+        previous.setAttribute("aria-disabled",String(shelf.scrollLeft<2));
+        next.setAttribute("aria-disabled",String(shelf.scrollLeft>=end-2));
+    }
+    shelf.addEventListener("scroll",sync,{passive:true});
+    new ResizeObserver(sync).observe(shelf);
+    controls.append(previous,next);
+    heading.append(controls);
+    return shelf;
+}
+
 function placeCards(container, next) {
     const selected=new Set(next);
     for(const child of [...container.children]) if(!selected.has(child)) child.remove();
@@ -196,31 +439,23 @@ function placeCards(container, next) {
     });
 }
 
-function renderCards(withMotion=true,moveCards=false) {
-    const term=$("search").value.trim().toLowerCase();
-    const matches=state.titles.filter(t=>
-        (state.view!=="watchlist"||t.watch_status)&&
-        (state.filter==="all"||state.filter===category(t))&&
-        [t.name,...t.genres].some(s=>s.toLowerCase().includes(term))
-    );
-    matches.sort((a,b)=>{
-        if($("sort").value==="new") return (b.release_year||0)-(a.release_year||0)||a.name.localeCompare(b.name);
-        if($("sort").value==="rating") return (b.avg_rating||0)-(a.avg_rating||0)||a.name.localeCompare(b.name);
-        return a.name.localeCompare(b.name);
-    });
+function renderCards() {
+    const matches=state.titles;
     const gallery=$("gallery");
-    const previous=new Map([...gallery.querySelectorAll(".card")].map(card=>[card,card.getBoundingClientRect()]));
-    for(const card of previous.keys()) cancelMotion(card);
+    const previous=gallery.querySelector(".card")?.titleData;
     const sections=[];
-    const next=[];
-    for(const [key,label] of Object.entries(categoryLabels)) {
+    const hasShelves=matches.some(title=>title.shelf_genre);
+    if(!hasShelves) {
+        placeCards(resultsGrid,matches.map(makeCard));
+        sections.push(resultsGrid);
+    }
+    for(const [key,label] of hasShelves?Object.entries(categoryLabels):[]) {
         const genres=new Map();
         for(const title of matches.filter(title=>category(title)===key)) {
-            const genre=title.genres[0]||"Other genres";
+            const genre=title.shelf_genre;
             if(!genres.has(genre)) genres.set(genre,[]);
             const card=makeCard(title);
             genres.get(genre).push(card);
-            next.push(card);
         }
         if(!genres.size) continue;
         if(!catalogSections.has(key)) {
@@ -230,10 +465,20 @@ function renderCards(withMotion=true,moveCards=false) {
         }
         const {section,rows}=catalogSections.get(key);
         const shown=[section.firstElementChild];
-        for(const genre of [...genres.keys()].sort()) {
+        for(const genre of genres.keys()) {
             if(!rows.has(genre)) {
                 const row=el("section","","genre-row");
-                row.append(el("h4",genre),el("div","","gallery"));
+                const heading=el("header","","shelf-heading");
+                const more=button("See all "+genre,()=>{
+                    genreFilter=genre;
+                    state.filter=key;
+                    updateCategoryControls();
+                    catalogPage=1;
+                    requestCatalog("pushState",scrollToCatalog({wait:true}));
+                },"text-button shelf-more");
+                heading.append(el("h4",genre),more);
+                row.append(heading,createShelf(heading,genre));
+                shelfReveal.observe(row.lastElementChild);
                 rows.set(genre,row);
             }
             const row=rows.get(genre);
@@ -244,28 +489,18 @@ function renderCards(withMotion=true,moveCards=false) {
         sections.push(section);
     }
     placeCards(gallery,sections);
-    for(const section of sections) {
-        if(revealed.has(section)) continue;
-        revealed.add(section);
-        window.Motion?.inView(section.firstElementChild,heading=>{animate(heading,enter);});
-    }
-    if(withMotion&&!reduced.matches) {
-        next.forEach((card,index)=>{
-            const before=previous.get(card);
-            const after=card.getBoundingClientRect();
-            if(after.bottom<0||after.top>window.innerHeight) return;
-            if(before) {
-                const dx=before.left-after.left,dy=before.top-after.top;
-                if(moveCards&&(dx||dy)) animate(card,[{transform:"translate("+dx+"px,"+dy+"px)"},{transform:"none"}]);
-            } else animate(card,[{opacity:.55},{opacity:1}],{delay:Math.min(index*12,60)});
-        });
-    }
-    $("result-count").textContent=matches.length+(matches.length===1?" title":" titles");
+    if(!hasShelves&&previous&&previous.title_id!==matches[0]?.title_id) animate(resultsGrid,fadeIn,{duration:185});
     $("empty").hidden=matches.length>0;
-    $("empty").textContent=state.view==="watchlist"?"Your next watch starts here. Add a title from Discover.":"No titles match. Try another search or filter.";
+    if(!matches.length) {
+        const emptyWatchlist=state.view==="watchlist"&&!watchStatus&&!$("search").value.trim()&&state.filter==="all";
+        $("empty").textContent=emptyWatchlist?"Your watchlist is empty.":"No titles match your filters.";
+        $("empty").append(emptyWatchlist
+            ?button("Discover titles",()=>setView("catalog"))
+            :button("Reset filters",resetFilters));
+    }
 }
 async function toggleWatch(title) {
-    if(!requireAccount()) return;
+    if(!requireAccount("Sign in to save "+title.name+" to your watchlist.")) return;
     const removing=Boolean(title.watch_status);
     await api("watchlist/"+title.title_id,removing?"DELETE":"PUT",removing?undefined:{status:"Plan to Watch",last_episode_id:null});
     await refreshCatalog();
@@ -273,64 +508,102 @@ async function toggleWatch(title) {
     notify(removing?"Removed from your watchlist.":"Added to your watchlist.");
 }
 async function setView(view) {
-    if(view!=="catalog"&&!requireAccount()) return;
-    if(view===(pendingView||state.view)) return;
+    if(view!=="catalog"&&!requireAccount(view==="reviews"?"Sign in to see your reviews.":"Sign in to see your watchlist.")) return;
+    if(view===state.view) return;
     const request=++viewRequest;
-    pendingView=view;
-    const library=$("library");
-    const exit=animate(library,[{opacity:Number(getComputedStyle(library).opacity)},{opacity:.25}],{duration:150,hold:true});
-    if(exit) await exit;
-    if(request!==viewRequest) return;
-    pendingView=null;
+    browsingContexts.set(state.view,{filter:state.filter,catalogPage,personFilter,genreFilter,watchStatus,
+        query:$("search").value,sort:$("sort").value,scroll:window.scrollY});
     state.view=view;
+    catalogRequest?.abort();
+    clearTimeout(searchTimer);
+    const context=browsingContexts.get(view);
+    catalogPage=context?.catalogPage||1;
+    personFilter=context?.personFilter;
+    genreFilter=context?.genreFilter;
+    watchStatus=context?.watchStatus;
+    state.filter=context?.filter||"all";
+    $("search").value=context?.query||"";
+    $("sort").value=context?.sort||"name";
+    updateCategoryControls();
     for(const control of document.querySelectorAll("[data-view]")) control.setAttribute("aria-pressed",String(control.dataset.view===view));
     $("hero").hidden=view!=="catalog"||!$("featured-title").textContent;
     $("library-heading").textContent={catalog:"Browse catalog",watchlist:"Your watchlist",reviews:"Your reviews",admin:"Catalog workspace"}[view];
     $("catalog-tools").hidden=!["catalog","watchlist"].includes(view);
+    $("catalog-tools").dataset.catalogView=view;
     $("gallery").hidden=$("catalog-tools").hidden;
+    $("catalog-pages").hidden=true;
+    $("watch-summary").hidden=true;
+    $("active-genre").hidden=true;
     $("review-history").hidden=view!=="reviews";
     $("admin-workspace").hidden=view!=="admin";
     $("empty").hidden=true;
-    const loadsContent=view==="reviews"||view==="admin";
-    $("result-count").textContent=loadsContent?"Loading…":"";
+    $("result-count").textContent="Loading…";
     if(view==="reviews") $("review-history").replaceChildren();
     if(view==="admin") $("admin-rows").replaceChildren();
-    skeleton($("view-loading"),loadsContent);
-    animate(library,enter);
+    $("gallery").replaceChildren();
+    skeleton($("view-loading"),true,$("catalog-tools").hidden?"loading-template":"catalog-loading-template");
+    if(!context) window.scrollTo({top:0,behavior:"instant"});
     try {
         if(view==="reviews") await showHistory();
         else if(view==="admin") await loadAdmin();
-        else renderCards(false);
+        else await refreshCatalog();
     } catch(error){
         if(request===viewRequest) {$("result-count").textContent="Unavailable";notify(error.message);}
     } finally {
-        if(request===viewRequest) skeleton($("view-loading"),false);
+        if(request===viewRequest) {
+            skeleton($("view-loading"),false);
+            if(context) window.scrollTo({top:context.scroll,behavior:"instant"});
+            if(view==="reviews"||view==="admin") animate($(view==="reviews"?"review-history":"admin-workspace"),fadeIn);
+        }
     }
 }
 for(const control of document.querySelectorAll("[data-view]")) control.onclick=()=>setView(control.dataset.view);
 for(const control of document.querySelectorAll("[data-filter]")) control.onclick=()=>{
+    genreFilter=null;
     state.filter=control.dataset.filter;
-    for(const item of document.querySelectorAll("[data-filter]")) item.setAttribute("aria-pressed",String(item===control));
-    renderCards();
+    updateCategoryControls();
+    catalogPage=1;
+    requestCatalog("pushState");
 };
-$("search").oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>renderCards(),100);};
-$("sort").onchange=()=>renderCards(true,true);
-document.addEventListener("keydown",event=>{
-    if(event.key==="/"&&!document.querySelector("dialog[open]")&&!event.target.matches("input,textarea,select")) {
-        event.preventDefault();$("search").focus();
+$("search").oninput=()=>{
+    personFilter=null;
+    catalogPage=1;
+    clearTimeout(searchTimer);
+    searchTimer=setTimeout(()=>requestCatalog("replaceState"),200);
+};
+$("sort").onchange=()=>{catalogPage=1;requestCatalog("pushState");};
+function focusSearch() {
+    $("search").focus({preventScroll:true});
+    scrollToCatalog({focus:false});
+}
+$("catalog-search-button").onclick=async()=>{
+    await setView("catalog");
+    focusSearch();
+};
+document.addEventListener("keydown",async event=>{
+    if(event.key==="/"&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!document.querySelector("dialog[open]")
+        &&!event.target.closest("input,textarea,select,[contenteditable]")) {
+        event.preventDefault();
+        if($("catalog-tools").hidden) await setView("catalog");
+        focusSearch();
     }
 });
 
-function showAccount(mode) {
+function showAccount(mode,reason="") {
     state.accountMode=mode;
     const profile=mode==="profile",register=mode==="register";
+    const dialog=$("account");
     $("account-heading").textContent=profile?"Your account.":register?"Make it yours.":"Welcome back.";
+    $("account-context").textContent=reason;
+    $("account-context").hidden=!reason;
     $("username-label").hidden=!profile&&!register;
     $("country-label").hidden=!profile;
     $("email-label").hidden=profile;
     $("password-label").hidden=profile;
     const form=$("account-form");
+    const email=dialog.open?form.elements.email.value:"";
     form.reset();
+    form.elements.email.value=email;
     form.elements.username.required=profile||register;
     form.elements.email.required=!profile;
     form.elements.password.required=!profile;
@@ -344,10 +617,11 @@ function showAccount(mode) {
     $("account-switch").hidden=profile;
     $("account-switch").textContent=register?"Already a member? Sign in":"Create an account";
     $("logout").hidden=!profile;
-    if(!$("account").open) openDialog($("account"));
+    if(!dialog.open) openDialog(dialog);
+    (profile||register?form.elements.username:form.elements.email).focus({preventScroll:true});
 }
 $("account-button").onclick=()=>showAccount(state.user?"profile":"login");
-$("account-switch").onclick=()=>showAccount(state.accountMode==="login"?"register":"login");
+$("account-switch").onclick=()=>showAccount(state.accountMode==="login"?"register":"login",$("account-context").textContent);
 $("account-form").onsubmit=async event=>{
     event.preventDefault();
     const form=event.currentTarget,submit=$("account-submit");
@@ -364,43 +638,111 @@ $("account-form").onsubmit=async event=>{
 $("logout").onclick=()=>busy($("logout"),async()=>{
     await api("logout","POST");
     await loadSession();await refreshCatalog();await closeDialog($("account"));await setView("catalog");
+    browsingContexts.delete("watchlist");
+    browsingContexts.delete("reviews");
+    browsingContexts.delete("admin");
     if(state.active) renderDetail();
     notify("Signed out.");
 });
 
-async function showDetails(title) {
+async function showDetails(title,prefetched) {
     state.active=title;state.detail=null;
     $("detail-heading").textContent=title.name;
-    $("detail-meta").textContent=[type(title),title.release_year].filter(Boolean).join(" · ");
+    const runtime=title.runtime_min ? (title.format==="Movie" ? title.runtime_min+" min" : title.runtime_min+" min per episode") : "";
+    $("detail-meta").textContent=[type(title),title.release_year,runtime,title.age_rating].filter(Boolean).join(" · ");
     $("detail-rating").textContent=rating(title);
     $("detail-synopsis").textContent=title.synopsis||"";
     artwork($("detail-poster"),title,true);
-    const source=window.screenShelfArtwork[title.name];
+    const source=window.screenShelfArtwork[title.title_id]||window.screenShelfArtwork[title.name];
     $("poster-source").hidden=!source;
     if(source) $("poster-source").href=source.source||source.url;
-    skeleton($("panel-overview"),true);
-    $("panel-progress").replaceChildren();
-    $("panel-reviews").replaceChildren();
+    skeleton($("detail-overview"),true);
+    $("detail-related").hidden=true;
+    $("related-grid").replaceChildren();
+    skeleton($("panel-progress"),true);
+    skeleton($("panel-reviews"),true);
     $("detail-save").disabled=true;
     selectTab("overview",false);
-    if(!$("details").open) openDialog($("details"));
+    const dialog=$("details");
+    if(!dialog.open) openDialog(dialog);
+    else {
+        dialog.scrollTop=0;
+        dialog.querySelector(".close-button").focus({preventScroll:true});
+        animate(dialog.querySelector(".detail-header"),fadeIn,{duration:210});
+    }
+    $("detail-share").textContent="Copy link";
+    $("detail-share-url").hidden=true;
     detailRequest?.abort();
     detailRequest=new AbortController();
+    const signal=detailRequest.signal;
     try {
-        const details=await api("titles/"+title.title_id,"GET",undefined,detailRequest.signal);
-        if(state.active?.title_id!==title.title_id) return;
-        state.detail=details;renderDetail();
-    } catch(error) {if(error.name!=="AbortError") $("panel-overview").textContent=error.message;}
+        const details=prefetched||await api("titles/"+title.title_id,"GET",undefined,signal);
+        if(signal.aborted) return;
+        state.active=details.title;state.detail=details;renderDetail();
+        showRelated(details.title,signal).catch(()=>{});
+    } catch(error) {
+        if(signal.aborted) return;
+        for(const id of ["detail-overview","panel-progress","panel-reviews"]) $(id).textContent=error.message;
+    }
 }
 $("details").addEventListener("close",()=>{detailRequest?.abort();state.active=null;state.detail=null;});
+async function showRelated(title,signal) {
+    const genre=title.genres[0];
+    if(!genre) return;
+    const params=new URLSearchParams({category:category(title),genre,sort:"new"});
+    const result=await api("catalog?"+params,"GET",undefined,signal);
+    if(signal.aborted) return;
+    const related=result.items.filter(item=>item.title_id!==title.title_id).slice(0,4);
+    if(!related.length) return;
+    $("related-heading").textContent="More in "+genre;
+    $("related-grid").replaceChildren(...related.map(item=>{
+        const card=button("",()=>showDetails(item),"related-card");
+        const poster=el("span","","poster");
+        poster.setAttribute("aria-hidden","true");
+        artwork(poster,item);
+        card.append(poster,el("strong",item.name));
+        return card;
+    }));
+    $("detail-related").hidden=false;
+}
+$("detail-share").onclick=async()=>{
+    const id=state.active?.title_id;
+    if(id==null) return;
+    const url=new URL("/",location.href);
+    url.searchParams.set("title",id);
+    try {
+        await navigator.clipboard.writeText(url.href);
+        if(state.active?.title_id===id) {
+            $("detail-share").textContent="Link copied";
+            notify("Title link copied.");
+        }
+    } catch {
+        if(state.active?.title_id!==id) return;
+        const field=$("detail-share-url");
+        field.hidden=false;
+        field.value=url.href;
+        field.focus({preventScroll:true});
+        field.select();
+    }
+};
 function selectTab(name,withMotion=true) {
+    const panel=$("panel-"+name);
+    if(withMotion&&!panel.hidden) return;
+    const dialog=$("details");
+    const headerHeight=dialog.querySelector(".detail-header").offsetHeight;
+    const scrollTop=dialog.scrollTop;
     for(const tab of document.querySelectorAll("[data-tab]")) {
         const chosen=tab.dataset.tab===name;
         tab.setAttribute("aria-selected",String(chosen));
         tab.tabIndex=chosen?0:-1;
-        $("panel-"+tab.dataset.tab).hidden=!chosen;
+        const current=$("panel-"+tab.dataset.tab);
+        if(!chosen) cancelMotion(current);
+        current.hidden=!chosen;
     }
-    if(withMotion) animate($("panel-"+name),[{opacity:0,transform:"translateY(8px)"},{opacity:1,transform:"none"}],{duration:240});
+    if(withMotion) {
+        if(scrollTop>headerHeight) dialog.scrollTop=headerHeight;
+        animate(panel,fadeIn,{duration:170});
+    }
 }
 for(const tab of document.querySelectorAll("[data-tab]")) {
     tab.onclick=()=>selectTab(tab.dataset.tab);
@@ -412,7 +754,7 @@ for(const tab of document.querySelectorAll("[data-tab]")) {
         if(event.key==="Home")index=0;
         else if(event.key==="End")index=tabs.length-1;
         else index=(index+(event.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length;
-        tabs[index].focus();selectTab(tabs[index].dataset.tab);
+        tabs[index].focus({preventScroll:true});selectTab(tabs[index].dataset.tab);
     };
 }
 function section(label,rows) {
@@ -449,39 +791,73 @@ function formFooter(form,text) {
 function renderDetail() {
     if(!state.active||!state.detail)return;
     const t=state.active,d=state.detail;
-    $("detail-rating").textContent=rating(t)+" · "+t.review_count+" reviews";
+    const reviews=t.review_count+" "+(Number(t.review_count)===1?"review":"reviews");
+    $("detail-rating").textContent=rating(t)+" · "+reviews;
     $("detail-save").disabled=false;
     $("detail-save").textContent=t.watch_status?"Manage progress":"＋ Add to watchlist";
-    const overview=$("panel-overview");overview.replaceChildren();
+    const overview=$("detail-overview");overview.replaceChildren();
     if(t.genres.length)overview.append(section("Genres",[[t.genres.join(" · "),""]]));
     const cast=d.credits.filter(credit=>credit.character_name);
     const crew=d.credits.filter(credit=>!credit.character_name);
-    if(crew.length)overview.append(section("Key crew",crew.map(credit=>[credit.name,credit.role_type])));
-    if(cast.length)overview.append(section("Cast",cast.map(credit=>[credit.name,credit.character_name])));
+    if(crew.length)overview.append(creditSection("Key crew",crew));
+    if(cast.length)overview.append(creditSection("Cast",cast));
     if(d.box_office.length) {
-        overview.append(section("Box office",d.box_office.map(b=>[
-            b.region,Number(b.gross_amount).toLocaleString()+" "+b.currency+" · "+(b.as_of_date?"As of "+b.as_of_date:"Reporting date unavailable"),b.source
-        ])));
+        for(const currency of [...new Set(d.box_office.map(row=>row.currency))].sort()) {
+            const rows=d.box_office.filter(row=>row.currency===currency)
+                .sort((a,b)=>Number(b.gross_amount)-Number(a.gross_amount));
+            overview.append(section("Reported box office · "+currency,rows.map(row=>[
+                row.region,Number(row.gross_amount).toLocaleString(undefined,{style:"currency",currency,currencyDisplay:"code"})+
+                    " · "+(row.as_of_date?"As of "+row.as_of_date:"Reporting date unavailable"),row.source
+            ])));
+        }
     }
     if(d.episodes.length)overview.append(section("Episodes in the catalog",d.episodes.map(e=>[e.name,"S"+e.season_no+" · E"+e.episode_no])));
     if(!overview.children.length)overview.append(el("p","More information will appear as the catalog is updated.","muted"));
     renderProgress();renderReviews();
 }
+function creditSection(label,credits) {
+    const group=el("section","","detail-section");
+    group.append(el("h3",label));
+    for(const credit of credits) {
+        const row=el("div","","detail-row");
+        const link=button(credit.name,()=>openFilmography(credit).catch(error=>notify(error.message)),"text-button");
+        link.setAttribute("aria-label","View filmography for "+credit.name);
+        row.append(link,el("span",credit.character_name||credit.role_type,"muted"));
+        group.append(row);
+    }
+    return group;
+}
+async function openFilmography(credit) {
+    await closeDialog($("details"));
+    await setView("catalog");
+    state.filter="all";
+    genreFilter=null;
+    updateCategoryControls();
+    personFilter=credit.person_id;
+    $("search").value=credit.name;
+    catalogPage=1;
+    updateCatalogLocation("pushState");
+    const landing=scrollToCatalog({focus:false,wait:true});
+    $("search").focus({preventScroll:true});
+    await refreshCatalog(landing);
+}
 $("detail-save").onclick=()=>{
     if(state.active.watch_status) {
         selectTab("progress");
-        $("tab-progress").focus();
-        $("tab-progress").scrollIntoView({block:"nearest"});
+        $("tab-progress").focus({preventScroll:true});
+        const dialog=$("details");
+        const tabTop=dialog.querySelector(".detail-header").offsetHeight;
+        dialog.scrollTo({top:tabTop,behavior:reduced.matches?"instant":"smooth"});
         return;
     }
     return busy($("detail-save"),()=>toggleWatch(state.active));
 };
 function renderProgress() {
     const panel=$("panel-progress");panel.replaceChildren();
-    if(!state.user) {panel.append(el("p","Sign in to track your viewing."),button("Sign in",()=>showAccount("login"),"gold"));return;}
+    if(!state.user) {panel.append(button("Sign in to track progress",()=>showAccount("login","Sign in to track your viewing."),"gold"));return;}
     const title=state.active,form=el("form","","form-stack");
     field(form,"Watch status","status","text",title.watch_status||"Plan to Watch",["Plan to Watch","Watching","Completed","Dropped"].map(s=>[s,s]));
-    if(title.format==="Series")field(form,"Last watched episode","last_episode_id","text",title.last_episode_id||"",[
+    if(state.detail.episodes.length)field(form,"Last watched episode","last_episode_id","text",title.last_episode_id||"",[
         ["","No episode selected"],...state.detail.episodes.map(e=>[e.episode_id,"S"+e.season_no+" E"+e.episode_no+" · "+e.name])
     ]);
     const {error,submit}=formFooter(form,"Save progress");
@@ -510,7 +886,9 @@ function renderReviews() {
     if(state.user) {
         const form=el("form","","form-stack");
         form.append(el("h3",own?"Your review":"Leave a review"));
-        field(form,"Rating","rating","text",own?.rating||8,Array.from({length:10},(_,i)=>[i+1,(i+1)+" / 10"]));
+        const ratings=Array.from({length:10},(_,i)=>[i+1,(i+1)+" / 10"]);
+        const score=field(form,"Rating","rating","text",own?.rating||"",[["","Select a rating"],...ratings]);
+        score.required=true;
         field(form,"Your thoughts (optional)","comment","textarea",own?.comment||"").maxLength=3000;
         const {error,submit}=formFooter(form,own?"Update review":"Publish review");
         form.onsubmit=async event=>{
@@ -535,7 +913,8 @@ function renderReviews() {
 }
 async function reloadReviews() {
     const id=state.active.title_id;
-    await refreshCatalog();state.detail=await api("titles/"+id);renderDetail();
+    await refreshCatalog();
+    if(state.active?.title_id===id) renderDetail();
 }
 async function showHistory() {
     const request=viewRequest;
@@ -544,10 +923,19 @@ async function showHistory() {
     const list=$("review-history");list.replaceChildren();
     for(const review of reviews) {
         const card=reviewCard({...review,username:review.title_name});
-        card.append(button("Edit review",async()=>{await showDetails(state.titles.find(t=>t.title_id===review.title_id));selectTab("reviews");}));
+        const edit=button("Edit review",()=>busy(edit,async()=>{
+            const result=await api("titles/"+review.title_id);
+            await showDetails(result.title,result);
+            selectTab("reviews");
+        }));
+        card.append(edit);
         list.append(card);
     }
-    if(!reviews.length)list.append(el("p","Your reviews will appear here after you rate a title.","empty"));
+    if(!reviews.length) {
+        const empty=el("div","Your reviews will appear here after you rate a title.","empty");
+        empty.append(button("Discover titles",()=>setView("catalog")));
+        list.append(empty);
+    }
     $("result-count").textContent=reviews.length+" reviews";
 }
 const resources={
@@ -565,8 +953,9 @@ function labelFor(name){return labels[name]||name.replaceAll("_"," ").replace(/^
 async function loadAdmin() {
     const name=$("admin-resource").value,definition=resources[name];
     const request=++adminRequest;
-    const records=await api("admin/"+name);
+    const [records,titles]=await Promise.all([api("admin/"+name),api("titles")]);
     if(request!==adminRequest||state.view!=="admin"||(pendingView&&pendingView!=="admin")) return;
+    state.titles=titles;
     state.adminRows=records;
     $("admin-add").hidden=["users","reviews"].includes(name);
     $("result-count").textContent=state.adminRows.length+" records";
@@ -654,24 +1043,118 @@ async function editGenres(record) {
         openDialog($("editor"));
     }catch(error){notify(error.message);}
 }
+function setupHeroMotion(hero) {
+    const control=$("hero-motion");
+    const pauseKey="screenshelf-ambient-motion-paused";
+    let paused=false;
+    try { paused=localStorage.getItem(pauseKey)==="true"; } catch {}
+    function sync() {
+        control.hidden=reduced.matches;
+        control.textContent=paused?"Play motion":"Pause motion";
+        hero.classList.toggle("motion-paused",paused||document.hidden);
+    }
+    control.addEventListener("click",()=>{
+        paused=!paused;
+        try { localStorage.setItem(pauseKey,String(paused)); } catch {}
+        sync();
+    });
+    const observer=new IntersectionObserver(([entry])=>{
+        hero.classList.toggle("is-in-view",entry.intersectionRatio>=0.25);
+    },{threshold:0.25});
+    observer.observe(hero);
+    document.addEventListener("visibilitychange",sync);
+    reduced.addEventListener("change",sync);
+    hero.classList.add("has-ambient-motion");
+    sync();
+}
+const featuredTitles=["Inception","Severance","Cowboy Bebop"];
+let featuredSelection;
+function showFeature(title) {
+    if(featuredSelection===title.title_id) return;
+    featuredSelection=title.title_id;
+    const hero=$("hero");
+    const poster=$("hero-art");
+    const source=window.screenShelfArtwork[title.title_id]||window.screenShelfArtwork[title.name];
+    const atmosphere=hero.querySelector(".hero-atmosphere");
+    const cover=poster.firstElementChild.classList.contains("current")
+        ?poster.lastElementChild:poster.firstElementChild;
+    artwork(cover,title,true,()=>{
+        if(featuredSelection!==title.title_id) return;
+        for(const layer of poster.children) {
+            layer.classList.toggle("current",layer===cover);
+            layer.setAttribute("aria-hidden",String(layer!==cover));
+        }
+        const nextLayer=atmosphere.firstElementChild.classList.contains("current")
+        ?atmosphere.lastElementChild:atmosphere.firstElementChild;
+        nextLayer.style.backgroundImage=cover.classList.contains("art-ready")?"url("+JSON.stringify(source.url)+")":"none";
+        for(const layer of atmosphere.children) layer.classList.toggle("current",layer===nextLayer);
+        hero.dataset.category=category(title);
+    });
+    $("featured-title").textContent=title.name;
+    $("featured-meta").textContent=[title.release_year,type(title),...title.genres.slice(0,2)].filter(Boolean).join(" · ");
+    $("featured-description").textContent=title.synopsis||"";
+    $("featured-description").hidden=!title.synopsis;
+    $("featured-button").disabled=false;
+    $("featured-button").onclick=()=>showDetails(title);
+    poster.disabled=false;
+    poster.setAttribute("aria-label","View details for "+title.name);
+    poster.onclick=$("featured-button").onclick;
+    const options=$("feature-options");
+    const selected=[...options.children].findIndex(option=>option.dataset.titleId===String(title.title_id));
+    options.style.setProperty("--feature-index",Math.max(0,selected));
+    [...options.children].forEach((option,index)=>option.setAttribute("aria-pressed",String(index===selected)));
+    animate(hero.querySelector(".hero-content"),fadeIn,{duration:200});
+}
+async function loadFeatured(catalogLoaded) {
+    const results=await Promise.allSettled(featuredTitles.map(async name=>{
+        const result=await api("catalog?"+new URLSearchParams({q:name}));
+        return result.items.find(title=>title.name===name);
+    }));
+    const picks=results.flatMap(result=>result.status==="fulfilled"&&result.value?[result.value]:[]);
+    if(!picks.length) {
+        await catalogLoaded;
+        if(state.titles.length) picks.push(state.titles[0]);
+    }
+    if(!picks.length) {$("hero").hidden=true;return;}
+    const options=$("feature-options");
+    options.style.setProperty("--feature-count",picks.length);
+    options.replaceChildren(...picks.map((title,index)=>{
+        const option=button("",()=>showFeature(title),"feature-option");
+        option.dataset.titleId=title.title_id;
+        const thumbnail=el("span","","feature-thumbnail poster");
+        thumbnail.setAttribute("aria-hidden","true");
+        artwork(thumbnail,title,true);
+        const label=el("span","","feature-option-label");
+        label.append(el("span",categoryLabels[category(title)]),el("strong",title.name));
+        option.append(thumbnail,label);
+        option.addEventListener("keydown",event=>{
+            if(event.key!=="ArrowLeft"&&event.key!=="ArrowRight") return;
+            event.preventDefault();
+            const next=(index+(event.key==="ArrowRight"?1:-1)+picks.length)%picks.length;
+            options.children[next].focus();
+            showFeature(picks[next]);
+        });
+        return option;
+    }));
+    $("hero").hidden=state.view!=="catalog";
+    $("hero").removeAttribute("aria-busy");
+    if(!$("hero").classList.contains("has-ambient-motion")) setupHeroMotion($("hero"));
+    showFeature(picks[0]);
+}
 async function boot() {
     $("empty").hidden=true;
-    skeleton($("view-loading"),true);
+    skeleton($("view-loading"),true,"catalog-loading-template");
     try {
-        await loadSession();await refreshCatalog();
-        const featured=state.titles.find(t=>t.name==="Inception")||state.titles[0];
-        $("hero").hidden=!featured;
-        if(featured) {
-            artwork($("hero-art"),featured,true);
-            $("featured-title").textContent=featured.name;
-            $("featured-meta").textContent=[featured.release_year,type(featured),...featured.genres].filter(Boolean).join(" · ");
-            $("featured-description").textContent=featured.synopsis||"";
-            $("featured-description").hidden=!featured.synopsis;
-            $("featured-button").disabled=false;
-            $("featured-button").onclick=()=>showDetails(state.titles.find(t=>t.title_id===featured.title_id));
-            $("hero-art").disabled=false;
-            $("hero-art").setAttribute("aria-label","View details for "+featured.name);
-            $("hero-art").onclick=$("featured-button").onclick;
+        readCatalogLocation();
+        await loadSession();
+        const catalogLoaded=refreshCatalog();
+        await Promise.all([catalogLoaded,loadFeatured(catalogLoaded)]);
+        const titleId=new URLSearchParams(location.search).get("title");
+        if(titleId&&/^-?\d+$/.test(titleId)) {
+            try {
+                const detail=await api("titles/"+titleId);
+                if(!state.active) await showDetails(detail.title,detail);
+            } catch(error) { notify(error.message); }
         }
     }catch(error) {
         $("hero").hidden=true;$("result-count").textContent="Unavailable";

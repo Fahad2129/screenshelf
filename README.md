@@ -30,6 +30,11 @@ Keep credentials in the host's environment settings. The seed loads the public c
 
 ## Administrator setup
 
+For separate PostgreSQL credentials, run `database/runtime_role.sql` after setup as
+an owner with `CREATEROLE`. Grant `screenshelf_runtime` to a dedicated PostgreSQL
+login that owns no application objects. Set the app's `DATABASE_URL` to that login.
+Use the schema owner's connection for setup, upgrades, and `manage.py admin`.
+
 Register your personal account through the app. Then run:
 
     python manage.py admin --email your-registered-email@example.com
@@ -55,6 +60,7 @@ Create a database called screenshelf, then run these files in order through pgAd
 5. database/seed_popular_titles.sql (safe to repeat).
 6. database/seed_enrichment.sql (safe to repeat).
 7. database/seed_crew.sql (safe to repeat).
+8. database/seed_catalog_600.sql (safe to repeat).
 
 For the original matterdaddy installation, database/rename_schema.sql renames its schema and repairs the trigger search path. Rename the database separately in pgAdmin, then run application.sql and seed.sql.
 

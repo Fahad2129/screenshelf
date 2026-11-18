@@ -5,10 +5,12 @@
 <meta name="theme-color" content="#0b0b0d"><title>ScreenShelf</title>
 <link rel="stylesheet" href="{{ url_for('static',filename='screen.css') }}">
 <script defer src="{{ url_for('static',filename='artwork.js') }}"></script>
+<script defer src="{{ url_for('static',filename='catalog-artwork.js') }}"></script>
 <script defer src="{{ url_for('static',filename='vendor/motion-14.14.0.js') }}"></script>
 <script defer src="{{ url_for('static',filename='screen.js') }}"></script>
 </head>
 <body>
+<a class="skip-link" href="#library">Skip to catalog</a>
 <header class="topbar">
 <a href="/" class="brand" aria-label="ScreenShelf home"><span class="mark" aria-hidden="true">S</span> Screen<span>Shelf</span></a>
 <nav aria-label="Main navigation">
@@ -17,30 +19,42 @@
 <button data-view="reviews" class="nav-button" aria-pressed="false">My reviews</button>
 <button data-view="admin" id="admin-nav" class="nav-button" hidden aria-pressed="false">Admin</button>
 </nav>
-<button id="account-button" class="outline">Sign in</button>
+<div class="topbar-actions"><button id="catalog-search-button" class="outline" type="button" aria-label="Search catalog" title="Search catalog (/)"><span class="search-icon" aria-hidden="true"></span></button><button id="account-button" class="outline">Sign in</button></div>
 </header>
 <main class="shell">
-<section class="hero" id="hero" hidden aria-labelledby="featured-title">
-<div class="hero-content">
-<p class="eyebrow">Featured title</p>
+<section class="hero" id="hero" aria-busy="true" aria-label="Featured titles">
+<div class="hero-atmosphere" aria-hidden="true"><div></div><div></div></div>
+<div class="hero-stage">
+<div class="hero-content" aria-live="polite">
+<p class="eyebrow hero-label">Featured on ScreenShelf</p>
 <h1 id="featured-title"></h1>
 <p class="hero-meta" id="featured-meta"></p>
 <p class="hero-description" id="featured-description" hidden></p>
-<div class="actions"><button id="featured-button" class="gold" disabled>View details <span aria-hidden="true">↗</span></button><a class="outline browse-link" href="#library">Browse catalog <span aria-hidden="true">↓</span></a></div>
+<div class="actions"><button id="featured-button" class="gold" disabled>View details <span aria-hidden="true">↗</span></button><a class="browse-link" href="#library">Browse catalog <span aria-hidden="true">↓</span></a></div>
 </div>
-<button type="button" class="hero-art" id="hero-art" disabled></button>
+<button type="button" class="hero-art" id="hero-art" disabled><span class="hero-cover"></span><span class="hero-cover"></span></button>
+</div>
+<div class="feature-footer">
+<div id="feature-options" class="feature-options" role="group" aria-label="Choose a featured title"></div>
+<button type="button" class="hero-motion text-button" id="hero-motion" hidden>Pause motion</button>
+</div>
 </section>
 <section id="library" tabindex="-1" aria-labelledby="library-heading">
 <div class="section-heading"><h2 id="library-heading">Browse catalog</h2><span id="result-count" role="status">Loading…</span></div>
-<div class="toolbar" id="catalog-tools">
+<div class="toolbar" id="catalog-tools" data-catalog-view="catalog">
 <div class="filters" aria-label="Filter titles">
 <button data-filter="all" aria-pressed="true">All titles</button><button data-filter="movies" aria-pressed="false">Movies</button><button data-filter="series" aria-pressed="false">TV Series</button><button data-filter="anime" aria-pressed="false">Anime</button>
 </div>
-<div class="tools"><input id="search" type="search" aria-label="Search titles or genres" placeholder="Search titles or genres">
-<select id="sort" aria-label="Sort catalog"><option value="name">Title A–Z</option><option value="new">Newest first</option><option value="rating">Highest rated</option></select></div>
+<div class="tools"><div class="search-field"><span class="search-icon" aria-hidden="true"></span><input id="search" type="search" aria-label="Search titles, genres, or people" placeholder="Search titles, genres, or people" maxlength="150"><kbd aria-hidden="true">/</kbd></div>
 </div>
+<div class="catalog-actions"><select id="sort" aria-label="Sort catalog"><option value="name">Title A–Z</option><option value="new">Newest first</option><option value="rating">Highest rated</option></select><button id="browse-mode" class="outline" type="button" hidden>View all titles</button></div>
+</div>
+<div id="active-genre" class="active-genre" hidden><span id="active-genre-name"></span><button id="clear-genre" class="text-button" aria-label="Clear genre filter">×</button></div>
+<div id="watch-summary" class="actions" hidden aria-label="Watchlist counts by status"></div>
 <div id="gallery"></div><div id="empty" class="empty" hidden></div>
+<nav id="catalog-pages" class="toolbar" hidden aria-label="Catalog pagination"><button id="page-prev" class="outline">Previous</button><span id="page-label" role="status"></span><button id="page-next" class="outline">Next</button></nav>
 <template id="loading-template"><div class="loading-skeleton" aria-hidden="true"><i></i><i></i><i></i></div></template>
+<template id="catalog-loading-template"><div class="catalog-loading" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div></template>
 <div id="view-loading" aria-hidden="true"></div>
 <div id="review-history" hidden></div>
 <div id="admin-workspace" hidden>
@@ -52,16 +66,23 @@
 </main>
 <dialog id="details" aria-labelledby="detail-heading">
 <button class="close-button" aria-label="Close title details" data-close>×</button>
-<div class="detail-header"><div id="detail-poster" class="poster detail-poster"></div><div><p id="detail-meta" class="eyebrow"></p><h2 id="detail-heading"></h2><p id="detail-rating"></p><p id="detail-synopsis"></p><button id="detail-save" class="gold">Add to watchlist</button><a id="poster-source" class="source-link" target="_blank" rel="noopener noreferrer">Poster source ↗</a></div></div>
+<div class="detail-header">
+<div id="detail-poster" class="poster detail-poster"></div>
+<div class="detail-copy">
+<div class="detail-intro"><p id="detail-meta" class="eyebrow"></p><h2 id="detail-heading"></h2><p id="detail-rating"></p></div>
+<div class="detail-body"><p id="detail-synopsis"></p><div class="detail-actions"><button id="detail-save" class="gold">Add to watchlist</button><button id="detail-share" class="outline" type="button">Copy link</button></div><input id="detail-share-url" type="url" aria-label="Title link" readonly hidden><a id="poster-source" class="source-link" target="_blank" rel="noopener noreferrer">Poster source ↗</a></div>
+</div>
+</div>
 <div class="detail-tabs" role="tablist" aria-label="Title information"><button role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview">Overview</button><button role="tab" id="tab-progress" aria-controls="panel-progress" aria-selected="false" data-tab="progress">Your progress</button><button role="tab" id="tab-reviews" aria-controls="panel-reviews" aria-selected="false" data-tab="reviews">Reviews</button></div>
 <div class="detail-content">
-<section id="panel-overview" role="tabpanel" aria-labelledby="tab-overview"></section>
+<section id="panel-overview" role="tabpanel" aria-labelledby="tab-overview"><div id="detail-overview"></div><section id="detail-related" class="related-section" hidden aria-labelledby="related-heading"><h3 id="related-heading"></h3><div id="related-grid" class="related-grid"></div></section></section>
 <section id="panel-progress" role="tabpanel" aria-labelledby="tab-progress" hidden></section>
 <section id="panel-reviews" role="tabpanel" aria-labelledby="tab-reviews" hidden></section>
 </div>
 </dialog>
 <dialog id="account" class="compact-dialog" aria-labelledby="account-heading">
 <button class="close-button" data-close aria-label="Close account">×</button><p class="eyebrow">Your ScreenShelf</p><h2 id="account-heading">Welcome back.</h2>
+<p id="account-context" class="muted" hidden></p>
 <form id="account-form" class="form-stack">
 <label id="username-label" hidden>Username<input name="username" maxlength="40" autocomplete="username"></label>
 <label id="email-label">Email<input name="email" type="email" autocomplete="email" required></label>

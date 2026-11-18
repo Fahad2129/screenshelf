@@ -139,10 +139,103 @@ def titles():
     with connect() as connection:
         return jsonify(catalog(connection, g.user["user_id"] if g.user else None))
 
+@app.get("/api/catalog")
+def browse_catalog():
+    user_id = g.user["user_id"] if g.user else None
+    watchlist_only = request.args.get("watchlist") == "1"
+    if watchlist_only and user_id is None:
+        return fail("Sign in to view your watchlist.", 401)
+    category = request.args.get("category", "all")
+    categories = {"all": "TRUE", "movies": "t.format='Movie' AND NOT t.is_anime",
+                  "series": "t.format='Series' AND NOT t.is_anime", "anime": "t.is_anime"}
+    orders = {"name": "name, title_id", "new": "release_year DESC NULLS LAST, name, title_id",
+              "rating": "avg_rating DESC NULLS LAST, name, title_id"}
+    order = orders.get(request.args.get("sort"), orders["name"])
+    page = max(1, min(10000, request.args.get("page", 1, type=int)))
+    person_id = request.args.get("person", type=int)
+    genre = request.args.get("genre") or None
+    status = request.args.get("status") if watchlist_only else None
+    if status not in ("Plan to Watch", "Watching", "Completed", "Dropped"):
+        status = None
+    term = request.args.get("q", "").strip()[:150].replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    pattern = "%" + term + "%"
+    with connect() as connection:
+        if request.args.get("shelves") == "1" and not watchlist_only and not term and person_id is None and genre is None:
+            shelves = connection.execute(f"""
+                WITH grouped AS (
+                    SELECT t.title_id,
+                        CASE WHEN t.is_anime THEN 'anime' WHEN t.format='Movie' THEN 'movies' ELSE 'series' END AS category,
+                        first_genre.genre_name AS shelf_genre,
+                        t.release_year
+                    FROM title t
+                    JOIN LATERAL (
+                        SELECT g.genre_name FROM title_genre tg JOIN genre g USING (genre_id)
+                        WHERE tg.title_id=t.title_id ORDER BY g.genre_name LIMIT 1
+                    ) first_genre ON true
+                    WHERE ({categories.get(category, "TRUE")})
+                ), ranked AS (
+                    SELECT *, row_number() OVER (
+                        PARTITION BY category,shelf_genre ORDER BY release_year DESC NULLS LAST,title_id
+                    ) AS position FROM grouped
+                ), shelves AS (
+                    SELECT category,shelf_genre,
+                        row_number() OVER (PARTITION BY category ORDER BY count(*) DESC,shelf_genre) AS shelf_rank
+                    FROM grouped GROUP BY category,shelf_genre HAVING count(*)>=6
+                )
+                SELECT c.*,r.shelf_genre,w.status AS watch_status,w.last_episode_id
+                FROM ranked r JOIN shelves s USING (category,shelf_genre)
+                JOIN catalog c USING (title_id)
+                LEFT JOIN watchlist_entry w ON w.title_id=r.title_id AND w.user_id=%s
+                WHERE s.shelf_rank<=3 AND r.position<=6
+                ORDER BY r.category,s.shelf_rank,r.position
+            """,(user_id,)).fetchall()
+        else:
+            shelves = []
+        result = connection.execute(f"""
+            WITH matches AS (
+                SELECT t.title_id,t.name,t.release_year,t.avg_rating,w.status AS watch_status,w.last_episode_id
+                FROM title t
+                LEFT JOIN watchlist_entry w ON w.title_id=t.title_id AND w.user_id=%(user)s
+                WHERE ({categories.get(category, "TRUE")})
+                  AND (NOT %(watchlist)s OR w.user_id IS NOT NULL)
+                  AND (%(status)s::text IS NULL OR w.status::text=%(status)s)
+                  AND (%(person)s::bigint IS NULL OR EXISTS (
+                      SELECT FROM credit WHERE title_id=t.title_id AND person_id=%(person)s))
+                  AND (%(genre)s::text IS NULL OR EXISTS (
+                      SELECT FROM title_genre tg JOIN genre g USING (genre_id)
+                      WHERE tg.title_id=t.title_id AND g.genre_name=%(genre)s))
+                  AND (%(empty)s OR t.name ILIKE %(pattern)s ESCAPE '!'
+                    OR EXISTS (
+                        SELECT FROM title_genre tg JOIN genre g USING (genre_id)
+                        WHERE tg.title_id=t.title_id AND g.genre_name ILIKE %(pattern)s ESCAPE '!')
+                    OR EXISTS (
+                        SELECT FROM credit JOIN person USING (person_id)
+                        WHERE credit.title_id=t.title_id AND person.name ILIKE %(pattern)s ESCAPE '!'))
+            ), page_rows AS (
+                SELECT *, row_number() OVER (ORDER BY {order}) AS position
+                FROM matches ORDER BY {order} LIMIT 30 OFFSET %(offset)s
+            )
+            SELECT (SELECT count(*) FROM matches) AS total,
+                COALESCE(json_agg(c ORDER BY p.position) FILTER (WHERE p.title_id IS NOT NULL),'[]') AS items
+            FROM page_rows p
+            CROSS JOIN LATERAL (
+                SELECT catalog.*,p.watch_status,p.last_episode_id
+                FROM catalog WHERE catalog.title_id=p.title_id
+            ) c
+        """, {"user": user_id, "watchlist": watchlist_only, "person": person_id, "status": status, "genre": genre,
+              "empty": not term, "pattern": pattern, "offset": (page - 1) * 30}).fetchone()
+        dashboard = connection.execute("""
+            SELECT status, count(*) AS total FROM watchlist_entry
+            WHERE user_id=%s GROUP BY status ORDER BY status
+        """, (user_id,)).fetchall() if user_id is not None else []
+    return jsonify(**result, shelves=shelves, dashboard=dashboard, page=page, page_size=30)
+
 @app.get("/api/titles/<int(signed=True):title_id>")
 def detail(title_id):
     with connect() as connection:
-        title = connection.execute("SELECT * FROM catalog WHERE title_id=%s",(title_id,)).fetchone()
+        title = connection.execute("""SELECT c.*,w.status AS watch_status,w.last_episode_id
+            FROM catalog c LEFT JOIN watchlist_entry w ON w.title_id=c.title_id AND w.user_id=%s
+            WHERE c.title_id=%s""",(g.user["user_id"] if g.user else None,title_id)).fetchone()
         if not title:
             return fail("Title not found.",404)
         episodes = connection.execute("SELECT * FROM episode WHERE title_id=%s ORDER BY season_no,episode_no",(title_id,)).fetchall()

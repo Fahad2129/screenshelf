@@ -4,6 +4,8 @@ All values shown as %s are bound through psycopg. Browser input is never concate
 
 ## Discover and My watchlist — Read
 
+The browser uses `GET /api/catalog` for server-side search and 30-title pages. The query binds the search pattern and uses `EXISTS` subqueries for genres and credited people, so multiple matching credits do not repeat a title. An exact person ID powers the filmography links. The watchlist dashboard groups the signed-in user's entries by status, and selecting a status filters the page. The legacy all-title endpoint serves the admin title selector.
+
 The catalog view builds genres and counts from related tables. db.py joins it to only the signed-in user's watchlist:
 
 ```sql
@@ -14,7 +16,9 @@ LEFT JOIN watchlist_entry w
 ORDER BY c.name;
 ```
 
-Search, sort, and type filtering operate on the returned small catalog in the browser. My watchlist filters rows with a non-NULL watch_status. The database remains the source of the saved state.
+The paginated endpoint applies sorting, category filters, and watchlist status in PostgreSQL. Discover uses a separate shelf query within the endpoint. It chooses up to three genres per category with at least six eligible titles and ranks six titles per genre using a window function. Search and the full catalog use a single grid, which keeps all titles accessible.
+
+Featured picks are selected by exact title name from catalog search results. Discover links preserve the category, genre, person, search term, sort order, and page so the browser can restore the query when someone revisits a link.
 
 ## Title overview — Read
 
@@ -28,6 +32,8 @@ SELECT * FROM review_history WHERE title_id=%s ORDER BY created_at DESC;
 ```
 
 The joins demonstrate resolving a title's credits and the user/title identities attached to a review. The Overview, Your progress, and Reviews tabs share the selected title.
+
+The share action copies a URL containing the title's primary key. The application resolves it through the same title endpoint when the link is opened. “More in [genre]” uses the catalog's exact genre and category filters, then excludes the open title from the recommendations.
 
 ## Account — Create, Read, Update
 
