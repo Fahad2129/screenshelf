@@ -17,7 +17,13 @@ PGHOST, PGPORT, PGUSER, and PGDATABASE override connection defaults. PGPASSWORD 
 
 ## Hosted deployment
 
-ScreenShelf needs a Python web service and PostgreSQL. For Render, connect your private repository to a Python web service and provision PostgreSQL 15 or newer with a dedicated database.
+ScreenShelf can run on a free Render web service with a free Neon PostgreSQL database.
+
+Create a Neon Free project using PostgreSQL 17 and copy the direct connection string from its Connect dialog. In Render, create a Blueprint from the private GitHub repository, select `main`, and enter the Neon connection string when Render prompts for `DATABASE_URL`. Keep the connection string with its SSL parameters in Render only. The Blueprint provisions a Free web service and generates a persistent signing secret.
+
+The first build initializes the hosted catalog. Later pushes to `main` run the database upgrade and deploy automatically to the same Render URL. Share that HTTPS URL with teammates. They can register their own accounts on the hosted app. Render spins down free services after 15 minutes of inactivity, so the first visit after a break can take about a minute.
+
+For a manual deployment, use these settings:
 
 - Build command: `pip install -r requirements.txt`
 - Start command: `gunicorn --bind 0.0.0.0:$PORT app:app`
@@ -26,7 +32,7 @@ ScreenShelf needs a Python web service and PostgreSQL. For Render, connect your 
 
 Keep credentials in the host's environment settings. The seed loads the public catalog into the hosted database. Local accounts, reviews, and watchlists stay in the local database unless separately migrated.
 
-[Render Flask setup](https://render.com/docs/deploy-flask) · [Connecting a private GitHub repository](https://render.com/docs/git-provider)
+[Render Free](https://render.com/docs/free) · [Neon Free](https://neon.com/pricing) · [Connecting a private GitHub repository](https://render.com/docs/git-provider)
 
 ## Administrator setup
 

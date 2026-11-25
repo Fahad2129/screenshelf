@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: screenshelf
+    runtime: python
+    plan: free
+    branch: main
+    autoDeployTrigger: commit
+    buildCommand: python -m pip install -r requirements.txt && python manage.py upgrade
+    startCommand: gunicorn --bind 0.0.0.0:$PORT app:app
+    healthCheckPath: /
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SCREENSHELF_SECRET
+        generateValue: true
+      - key: SCREENSHELF_SECURE_COOKIES
+        value: "1"
