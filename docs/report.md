@@ -43,7 +43,7 @@ A Completed status records the member's choice. Episode counts in the seed are p
 
 ## 3. Data model and entity count
 
-The physical database has ten tables. Eight main entities are USERS, TITLE, EPISODE, GENRE, PERSON, REVIEW, WATCHLIST_ENTRY, and BOX_OFFICE. CREDIT is an associative entity with attributes. TITLE_GENRE is a junction table.
+The physical database has twelve tables. Eight main entities are USERS, TITLE, EPISODE, GENRE, PERSON, REVIEW, WATCHLIST_ENTRY, and BOX_OFFICE. CREDIT is an associative entity with attributes. TITLE_GENRE is a junction table. ADMIN_AUDIT records administrative changes, and AUTH_THROTTLE stores short-lived authentication request counts.
 
 The course requirement says 6–8 entities. Counting eight main entities satisfies one interpretation, while counting CREDIT as an entity gives nine, matching the original draft. This interpretation requires instructor confirmation. The implementation preserves the documented credits and genre requirements and explicitly records this open issue.
 
@@ -82,7 +82,7 @@ Psycopg uses bound values with %s placeholders. The admin resource mapping fixes
 
 Flask signs session cookies. User passwords are salted and hashed using Werkzeug's scrypt implementation. CSRF tokens protect mutations. User IDs come from the authenticated session. Role checks re-read the account before handling API requests. SQL errors are translated into concise feedback. Credentials are provided through environment variables or a hidden terminal prompt.
 
-This is a local course application. Password recovery, email verification, production hosting, and distributed session/rate-limit infrastructure are outside this delivery. The random development session signing key changes on restart unless SCREENSHELF_SECRET is supplied.
+Registration creates an account and signs the user in immediately. New passwords must be 12–128 characters and are stored as salted hashes. PostgreSQL upserts count authentication attempts across application instances. The random development session signing key changes on restart unless SCREENSHELF_SECRET is supplied.
 
 ## 5. Application design and navigation
 

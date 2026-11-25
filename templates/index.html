@@ -19,6 +19,7 @@
 <a href="/" class="brand" aria-label="ScreenShelf home"><span class="mark" aria-hidden="true">S</span> Screen<span>Shelf</span></a>
 <nav aria-label="Main navigation">
 <button data-view="catalog" class="nav-button" aria-pressed="true">Discover</button>
+<button data-view="box-office" class="nav-button" aria-pressed="false">Box Office</button>
 <button data-view="watchlist" class="nav-button" aria-pressed="false">My watchlist <span id="watch-count"></span></button>
 <button data-view="reviews" class="nav-button" aria-pressed="false">My reviews</button>
 <button data-view="admin" id="admin-nav" class="nav-button" hidden aria-pressed="false">Admin</button>
@@ -29,13 +30,13 @@
 <section class="hero" id="hero" aria-busy="true" aria-label="Featured titles">
 <div class="hero-atmosphere" aria-hidden="true"><div></div><div></div></div>
 <div class="hero-stage">
-<div class="hero-content" aria-live="polite">
+<div class="hero-copy"><div class="hero-content" aria-live="polite">
 <p class="eyebrow hero-label">Featured on ScreenShelf</p>
 <h1 id="featured-title"></h1>
 <p class="hero-meta" id="featured-meta"></p>
 <p class="hero-description" id="featured-description" hidden></p>
 <div class="actions"><button id="featured-button" class="gold" disabled>View details <span aria-hidden="true">↗</span></button><a class="browse-link" href="#library">Browse catalog <span aria-hidden="true">↓</span></a></div>
-</div>
+</div></div>
 <button type="button" class="hero-art" id="hero-art" disabled><span class="hero-cover"></span><span class="hero-cover"></span></button>
 </div>
 <div class="feature-footer">
@@ -49,12 +50,35 @@
 <div class="filters" aria-label="Filter titles">
 <button data-filter="all" aria-pressed="true">All titles</button><button data-filter="movies" aria-pressed="false">Movies</button><button data-filter="series" aria-pressed="false">TV Series</button><button data-filter="anime" aria-pressed="false">Anime</button>
 </div>
-<div class="tools"><div class="search-field"><span class="search-icon" aria-hidden="true"></span><input id="search" type="search" aria-label="Search titles, genres, or people" placeholder="Search titles, genres, or people" maxlength="150"><kbd aria-hidden="true">/</kbd></div>
+<div class="tools"><div class="search-field"><span class="search-icon" aria-hidden="true"></span><input id="search" type="search" aria-label="Search titles, genres, or people" placeholder="Search titles, genres, or people" maxlength="150" autocomplete="off" aria-controls="search-suggestions"><kbd aria-hidden="true">/</kbd><div id="search-suggestions" role="group" aria-label="Matching titles" hidden></div></div>
 </div>
-<div class="catalog-actions"><select id="sort" aria-label="Sort catalog"><option value="name">Title A–Z</option><option value="new">Newest first</option><option value="rating">Highest rated</option></select><button id="browse-mode" class="outline" type="button" hidden>View all titles</button></div>
+<div class="catalog-actions"><select id="sort" aria-label="Sort catalog"><option value="name">Title A–Z</option><option value="new">Newest first</option><option value="rating">Highest rated</option><option value="added" data-watch-sort hidden>Recently added</option><option value="updated" data-watch-sort hidden>Last updated</option></select><button id="browse-mode" class="outline" type="button" hidden>View all titles</button><button id="filter-toggle" class="outline" type="button" aria-expanded="false" aria-controls="advanced-filters">Filters</button></div>
 </div>
+<form id="advanced-filters" class="facet-form" hidden>
+<label>Genre<select name="genre" id="catalog-genre"><option value="">Any genre</option></select></label>
+<label>From year<input name="year_from" type="number" min="1" max="9999" placeholder="Any"></label>
+<label>To year<input name="year_to" type="number" min="1" max="9999" placeholder="Any"></label>
+<label>Min. runtime (min)<input name="runtime_min" type="number" min="1" max="9999" placeholder="Any"></label>
+<label>Max. runtime (min)<input name="runtime_max" type="number" min="1" max="9999" placeholder="Any"></label>
+<label class="facet-check"><input name="box_office" type="checkbox" value="1"> Has box office</label>
+<button class="gold" type="submit">Apply filters</button>
+</form>
 <div id="active-genre" class="active-genre" hidden><span id="active-genre-name"></span><button id="clear-genre" class="text-button" aria-label="Clear genre filter">×</button></div>
+<div id="filter-chips" class="actions" aria-label="Active filters" hidden></div>
 <div id="watch-summary" class="actions" hidden aria-label="Watchlist counts by status"></div>
+<section id="continue-watching" class="continue-shelf" aria-labelledby="continue-heading" hidden><h3 id="continue-heading">Continue watching</h3><div id="continue-items" class="continue-grid"></div></section>
+<section id="box-office-view" hidden aria-label="Box office rankings">
+<form id="box-office-filters" class="facet-form">
+<label>Market<select name="market"><option>Worldwide</option><option>US and Canada</option><option>International (outside US and Canada)</option></select></label>
+<label>Gross type<select name="scope"><option value="lifetime">Lifetime</option><option value="release">Release group</option></select></label>
+<label>Release year<input name="year" type="number" min="1" max="9999" placeholder="Any year"></label>
+<label>Genre<select name="genre" id="box-genre"><option value="">Any genre</option></select></label>
+<button type="submit" class="gold">Show rankings</button>
+</form>
+<p class="muted">Box Office Mojo · USD · Top 25 matching reports</p>
+<div id="box-office-rankings" class="gross-chart"></div>
+</section>
+<button id="open-compare" type="button" class="outline compare-launch" hidden>Compare films (0/2)</button>
 <div id="gallery"></div><div id="empty" class="empty" hidden></div>
 <nav id="catalog-pages" class="toolbar" hidden aria-label="Catalog pagination"><button id="page-prev" class="outline">Previous</button><span id="page-label" role="status"></span><button id="page-next" class="outline">Next</button></nav>
 <template id="loading-template"><div class="loading-skeleton" aria-hidden="true"><i></i><i></i><i></i></div></template>
@@ -62,7 +86,7 @@
 <div id="view-loading" aria-hidden="true"></div>
 <div id="review-history" hidden></div>
 <div id="admin-workspace" hidden>
-<div class="toolbar"><label>Manage <select id="admin-resource"><option value="titles">Titles</option><option value="episodes">Episodes</option><option value="genres">Genres</option><option value="people">People</option><option value="credits">Credits</option><option value="box-office">Box office</option><option value="users">Users</option><option value="reviews">Review moderation</option></select></label><button id="admin-add" class="gold">Add record</button></div>
+<div class="toolbar"><label>Manage <select id="admin-resource"><option value="titles">Titles</option><option value="episodes">Episodes</option><option value="genres">Genres</option><option value="people">People</option><option value="credits">Credits</option><option value="box-office">Box office</option><option value="users">Users</option><option value="reviews">Review moderation</option><option value="audit">Change history</option></select></label><button id="admin-add" class="gold">Add record</button></div>
 <div class="table-wrap"><table><thead id="admin-head"></thead><tbody id="admin-rows"></tbody></table></div>
 </div>
 </section>
@@ -74,7 +98,7 @@
 <div id="detail-poster" class="poster detail-poster"></div>
 <div class="detail-copy">
 <div class="detail-intro"><p id="detail-meta" class="eyebrow"></p><h2 id="detail-heading"></h2><p id="detail-rating"></p></div>
-<div class="detail-body"><p id="detail-synopsis"></p><div class="detail-actions"><button id="detail-save" class="gold">Add to watchlist</button><button id="detail-share" class="outline" type="button">Copy link</button></div><input id="detail-share-url" type="url" aria-label="Title link" readonly hidden><a id="poster-source" class="source-link" target="_blank" rel="noopener noreferrer">Poster source ↗</a></div>
+<div class="detail-body"><div class="detail-actions"><button id="detail-save" class="gold">Add to watchlist</button><button id="detail-compare" class="outline" type="button" hidden>Add to comparison</button><button id="detail-share" class="outline" type="button">Copy link</button></div><p id="detail-synopsis"></p><input id="detail-share-url" type="url" aria-label="Title link" readonly hidden><a id="poster-source" class="source-link" target="_blank" rel="noopener noreferrer">Poster source ↗</a></div>
 </div>
 </div>
 <div class="detail-tabs" role="tablist" aria-label="Title information"><button role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview">Overview</button><button role="tab" id="tab-progress" aria-controls="panel-progress" aria-selected="false" data-tab="progress">Your progress</button><button role="tab" id="tab-reviews" aria-controls="panel-reviews" aria-selected="false" data-tab="reviews">Reviews</button></div>
@@ -84,20 +108,24 @@
 <section id="panel-reviews" role="tabpanel" aria-labelledby="tab-reviews" hidden></section>
 </div>
 </dialog>
+<dialog id="comparison" aria-labelledby="compare-heading"><button class="close-button" data-close aria-label="Close comparison">×</button><div class="compare-body"><h2 id="compare-heading">Compare films</h2><div id="compare-content"></div></div></dialog>
 <dialog id="account" class="compact-dialog" aria-labelledby="account-heading">
 <button class="close-button" data-close aria-label="Close account">×</button><p class="eyebrow">Your ScreenShelf</p><h2 id="account-heading">Welcome back.</h2>
 <p id="account-context" class="muted" hidden></p>
 <form id="account-form" class="form-stack">
 <label id="username-label" hidden>Username<input name="username" maxlength="40" autocomplete="username"></label>
-<label id="email-label">Email<input name="email" type="email" autocomplete="email" required></label>
-<label id="password-label">Password<input name="password" type="password" minlength="8" maxlength="128" autocomplete="current-password" required></label>
+<label id="email-label">Email<input name="email" type="email" maxlength="254" autocomplete="email" required></label>
+<label id="password-label"><span id="password-field-label">Password</span><input name="password" type="password" maxlength="128" autocomplete="current-password" required></label>
 <label id="country-label" hidden>Country<input name="country" maxlength="80" autocomplete="country-name"></label>
 <p class="form-error" role="alert"></p><button class="gold" id="account-submit">Sign in</button>
 </form>
-<button class="text-button" id="account-switch">Create an account</button><button class="text-button" id="logout" hidden>Sign out</button>
+<div class="account-links">
+<button type="button" class="text-button" id="account-switch">Create an account</button>
+<button type="button" class="text-button" id="logout" hidden>Sign out</button>
+</div>
 </dialog>
 <dialog id="editor" class="compact-dialog" aria-labelledby="editor-heading"><button data-close class="close-button" aria-label="Close editor">×</button><p class="eyebrow">Catalog administration</p><h2 id="editor-heading">Edit record</h2><form id="editor-form" class="form-stack"></form></dialog>
 <dialog id="confirmation" class="compact-dialog" aria-labelledby="confirm-heading"><h2 id="confirm-heading">Remove this record?</h2><p id="confirm-message"></p><div class="actions"><button class="outline" id="confirm-cancel">Cancel</button><button class="gold" id="confirm-yes">Remove</button></div></dialog>
-<div id="toast" class="toast" role="status"></div>
+<div id="toast" class="toast" inert><span id="toast-message" role="status"></span><button id="toast-action" type="button" hidden>Undo</button></div>
 </body>
 </html>

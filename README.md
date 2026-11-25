@@ -65,6 +65,8 @@ The command assigns an administrator role to an existing account. New public reg
 
 Discover provides search, type filters, sort, title details, and source links. My watchlist stores status and episode progress in PostgreSQL. My reviews lists personal reviews. Your account button opens profile editing and sign-out. Admin maintains catalog data, genres, people, credits, episodes, box office records, member details, and review moderation.
 
+Discover also offers shareable genre, year, runtime, and box office filters. Signed-in users can resume titles from Continue watching. Film details can be added to a two-film comparison, and the Reviews tab shows the rating distribution. Box Office ranks sourced figures by market and gross type. Admin Change history lists the latest 100 recorded administrative changes.
+
 Old browser-local Saved titles are not automatically linked to an account. Add the desired titles to your account's watchlist.
 
 ## SQL-only setup

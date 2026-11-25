@@ -5003,10 +5003,6 @@ window.screenShelfArtwork = Object.freeze({...window.screenShelfArtwork, ...{
     "url": "https://static.tvmaze.com/uploads/images/medium_portrait/19/48710.jpg",
     "source": "https://www.tvmaze.com/shows/3890/the-andromeda-strain"
   },
-  "-11252": {
-    "url": "https://static.tvmaze.com/uploads/images/medium_portrait/21/52516.jpg",
-    "source": "https://www.tvmaze.com/shows/4630/life-on-top"
-  },
   "-11253": {
     "url": "https://static.tvmaze.com/uploads/images/medium_portrait/7/18416.jpg",
     "source": "https://www.tvmaze.com/shows/1288/the-deep-end"
@@ -5138,10 +5134,6 @@ window.screenShelfArtwork = Object.freeze({...window.screenShelfArtwork, ...{
   "-11285": {
     "url": "https://static.tvmaze.com/uploads/images/medium_portrait/19/47560.jpg",
     "source": "https://www.tvmaze.com/shows/3725/the-suspicious-housekeeper"
-  },
-  "-11286": {
-    "url": "https://static.tvmaze.com/uploads/images/medium_portrait/133/334579.jpg",
-    "source": "https://www.tvmaze.com/shows/4362/chemistry"
   },
   "-11287": {
     "url": "https://static.tvmaze.com/uploads/images/medium_portrait/20/52424.jpg",
@@ -5510,10 +5502,6 @@ window.screenShelfArtwork = Object.freeze({...window.screenShelfArtwork, ...{
   "-11378": {
     "url": "https://static.tvmaze.com/uploads/images/medium_portrait/82/205569.jpg",
     "source": "https://www.tvmaze.com/shows/4720/mercy"
-  },
-  "-11379": {
-    "url": "https://static.tvmaze.com/uploads/images/medium_portrait/21/53255.jpg",
-    "source": "https://www.tvmaze.com/shows/4792/spitting-image"
   },
   "-11380": {
     "url": "https://static.tvmaze.com/uploads/images/medium_portrait/22/55569.jpg",
@@ -6430,10 +6418,6 @@ window.screenShelfArtwork = Object.freeze({...window.screenShelfArtwork, ...{
   "-11608": {
     "url": "https://static.tvmaze.com/uploads/images/medium_portrait/23/58736.jpg",
     "source": "https://www.tvmaze.com/shows/5976/please-sir"
-  },
-  "-11609": {
-    "url": "https://static.tvmaze.com/uploads/images/medium_portrait/20/51111.jpg",
-    "source": "https://www.tvmaze.com/shows/4271/mongrels"
   },
   "-11610": {
     "url": "https://static.tvmaze.com/uploads/images/medium_portrait/6/17226.jpg",
@@ -7578,10 +7562,6 @@ window.screenShelfArtwork = Object.freeze({...window.screenShelfArtwork, ...{
   "-11895": {
     "url": "https://static.tvmaze.com/uploads/images/medium_portrait/302/755289.jpg",
     "source": "https://www.tvmaze.com/shows/1922/mann-machine"
-  },
-  "-11896": {
-    "url": "https://static.tvmaze.com/uploads/images/medium_portrait/6/15931.jpg",
-    "source": "https://www.tvmaze.com/shows/865/secret-diary-of-a-call-girl"
   },
   "-11897": {
     "url": "https://static.tvmaze.com/uploads/images/medium_portrait/21/52969.jpg",

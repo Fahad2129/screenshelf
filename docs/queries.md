@@ -35,7 +35,18 @@ The joins demonstrate resolving a title's credits and the user/title identities 
 
 The share action copies a URL containing the title's primary key. The application resolves it through the same title endpoint when the link is opened. “More in [genre]” uses the catalog's exact genre and category filters, then excludes the open title from the recommendations.
 
+## Discovery and comparison
+
+- The catalog binds genre, release-year range, runtime range, and box-office availability filters. Under the default sort, a case-insensitive exact title match precedes other matches. Watchlist sorting uses added_at or updated_at, falling back to added_at for older rows.
+- Box Office selects the latest observation per film for one USD market and Box Office Mojo gross type. A window function ranks the selected figures by gross. Lifetime and release-group figures have separate rankings.
+- A two-film comparison reads each film's detail endpoint. The UI aligns box-office figures only when market, currency, gross type, and recorded dates match.
+- Continue watching reads the signed-in user's Watching entries. A lateral query finds the next available episode by season and episode number. Catalog episode counts describe available metadata.
+- The Reviews tab groups review rows by rating in PostgreSQL and displays the distribution alongside the existing title average.
+- Change history reads the latest 100 rows of admin_audit. Admin mutations identify their actor with a transaction-local setting. Triggers insert the resource, record key, operation, and changed field names in the same transaction. Field values stay out of the audit log.
+
 ## Account — Create, Read, Update
+
+Registration signs the user in after the account insert succeeds. Registration and login use atomic counters in AUTH_THROTTLE to limit repeated attempts.
 
 ```sql
 INSERT INTO users(username,email,password_hash) VALUES (%s,%s,%s) RETURNING user_id;
@@ -58,6 +69,8 @@ DELETE FROM watchlist_entry WHERE user_id=%s AND title_id=%s;
 ```
 
 The upsert handles repeated saves without duplicate entries. The server supplies user_id. The composite episode foreign key rejects an episode from another title.
+
+Continue Watching uses a lateral join to find the first catalog episode after the saved season and episode. It counts the catalog entries up to the saved episode to display progress. The quick **Mark watched** action updates the signed-in user's Watching entry only if its last episode still matches the value shown on the card. If another tab has already updated the entry, the app reloads progress and shows a conflict message.
 
 ## Review editor — Create, Update, Delete
 
@@ -108,8 +121,10 @@ User listings select user_id, username, email, country, role, joined_at. They ne
 
 ```sql
 SELECT title_id FROM title WHERE title_id=%s FOR UPDATE;
-DELETE FROM title_genre WHERE title_id=%s;
-INSERT INTO title_genre(title_id,genre_id) VALUES (%s,%s);
+DELETE FROM title_genre WHERE title_id=%s AND NOT (genre_id=ANY(%s::bigint[]));
+INSERT INTO title_genre(title_id,genre_id)
+SELECT %s,genre_id FROM unnest(%s::bigint[]) AS ids(genre_id)
+ON CONFLICT DO NOTHING;
 ```
 
 The title lock serializes concurrent assignment. Delete and reinsert happen in a single transaction, so an invalid genre causes the entire reassignment to roll back.

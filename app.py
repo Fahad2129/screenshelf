@@ -1,6 +1,7 @@
 """ScreenShelf local application. Run python app.py or python manage.py --help."""
 import getpass
 import os
+import re
 import secrets
 from datetime import timedelta
 from functools import wraps
@@ -10,15 +11,18 @@ from flask import Flask, jsonify, render_template, request, session, g
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.exceptions import HTTPException
 from db import connect, catalog, psycopg
+from account_security import consume_attempt
 
 app = Flask(__name__)
 app.config.update(
     SECRET_KEY=os.getenv("SCREENSHELF_SECRET") or secrets.token_hex(32),
     SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.getenv("SCREENSHELF_SECURE_COOKIES") == "1",
+    SESSION_COOKIE_SECURE=os.getenv("SCREENSHELF_SECURE_COOKIES") == "1" or os.getenv("VERCEL")=="1",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8), MAX_CONTENT_LENGTH=65536,
     TEMPLATES_AUTO_RELOAD=True,
 )
+DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_hex(32))
+AUTH_LIMIT_MESSAGE = "Too many attempts. Try again later."
 
 def fail(message, status=400):
     return jsonify(error=message), status
@@ -51,9 +55,12 @@ def protect():
     if session.get("user_id"):
         with connect() as connection:
             g.user = connection.execute(
-                "SELECT user_id,username,email,country,role FROM users WHERE user_id=%s",
+                """SELECT user_id,username,email,country,role FROM users WHERE user_id=%s""",
                 (session["user_id"],),
             ).fetchone()
+        if not g.user:
+            # Retain the current CSRF token so an expired user can sign in from this page.
+            session.pop("user_id", None)
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         token = request.headers.get("X-CSRF-Token", "")
         if not secrets.compare_digest(token, session["csrf"]):
@@ -82,40 +89,62 @@ def index():
 
 @app.get("/api/session")
 def current_session():
-    return jsonify(user=g.user, csrf=session["csrf"])
+    response = jsonify(user=g.user, csrf=session["csrf"])
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+def start_session(user):
+    session.clear()
+    session.update(user_id=user["user_id"], csrf=secrets.token_hex(24))
+    session.permanent = True
+
+def valid_new_password(value):
+    return isinstance(value,str) and 12 <= len(value) <= 128 and bool(value.strip())
+
+def email_value(value):
+    email = text_value(value,254,True).lower()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email):
+        raise ValueError("Enter a valid email address.")
+    return email
 
 @app.post("/api/register")
 def register():
     form = data()
     username = text_value(form.get("username"), 40, True)
-    email = text_value(form.get("email"), 254, True).lower()
-    password = form.get("password", "")
-    if "@" not in email or not isinstance(password, str) or not 8 <= len(password) <= 128:
-        return fail("Use a valid email and a password of 8–128 characters.")
+    email = email_value(form.get("email"))
+    password = form.get("password")
+    if not valid_new_password(password):
+        return fail("Use a password of 12–128 characters.")
     with connect() as connection:
+        if not consume_attempt(connection,"register",8,3600):
+            return fail(AUTH_LIMIT_MESSAGE,429)
         user = connection.execute(
-            "INSERT INTO users(username,email,password_hash) VALUES (%s,%s,%s) RETURNING user_id",
+            """INSERT INTO users(username,email,password_hash)
+            VALUES (%s,%s,%s) ON CONFLICT DO NOTHING RETURNING user_id""",
             (username, email, generate_password_hash(password)),
         ).fetchone()
-    session.clear()
-    session.update(user_id=user["user_id"], csrf=secrets.token_hex(24))
-    session.permanent = True
+    if not user:
+        return fail("This username or email is unavailable.",409)
+    start_session(user)
     return jsonify(ok=True), 201
 
 @app.post("/api/login")
 def login():
     form = data()
-    email = text_value(form.get("email"), 254, True)
+    email = text_value(form.get("email"),254,True).lower()
     password = form.get("password")
     if not isinstance(password, str) or not 1 <= len(password) <= 128:
         return fail("Enter your password.")
     with connect() as connection:
-        user = connection.execute("SELECT * FROM users WHERE lower(email)=lower(%s)", (email,)).fetchone()
-    if not user or not check_password_hash(user["password_hash"], password):
+        if (not consume_attempt(connection,"login",30,600)
+                or not consume_attempt(connection,"login-account",8,600,email)):
+            return fail(AUTH_LIMIT_MESSAGE,429)
+        user = connection.execute("""SELECT user_id,password_hash
+            FROM users WHERE lower(email)=%s""",(email,)).fetchone()
+    valid = check_password_hash(user["password_hash"] if user else DUMMY_PASSWORD_HASH,password)
+    if not user or not valid:
         return fail("Email or password is incorrect.", 401)
-    session.clear()
-    session.update(user_id=user["user_id"], csrf=secrets.token_hex(24))
-    session.permanent = True
+    start_session(user)
     return jsonify(ok=True)
 
 @app.post("/api/logout")
@@ -148,19 +177,30 @@ def browse_catalog():
     category = request.args.get("category", "all")
     categories = {"all": "TRUE", "movies": "t.format='Movie' AND NOT t.is_anime",
                   "series": "t.format='Series' AND NOT t.is_anime", "anime": "t.is_anime"}
-    orders = {"name": "name, title_id", "new": "release_year DESC NULLS LAST, name, title_id",
+    orders = {"name": "exact_title DESC, name, title_id", "new": "release_year DESC NULLS LAST, name, title_id",
               "rating": "avg_rating DESC NULLS LAST, name, title_id"}
+    if watchlist_only:
+        orders.update(added="watch_added DESC, title_id", updated="watch_updated DESC, title_id")
     order = orders.get(request.args.get("sort"), orders["name"])
     page = max(1, min(10000, request.args.get("page", 1, type=int)))
     person_id = request.args.get("person", type=int)
     genre = request.args.get("genre") or None
+    filters = {key:request.args.get(key, type=int) for key in ("year_from","year_to","runtime_min","runtime_max")}
+    if any(value is not None and not 1 <= value <= 9999 for value in filters.values()):
+        return fail("Use a year or runtime between 1 and 9999.")
+    if any(filters[low] and filters[high] and filters[low] > filters[high]
+           for low,high in (("year_from","year_to"),("runtime_min","runtime_max"))):
+        return fail("The minimum must be at or below the maximum.")
+    has_box = request.args.get("box_office") == "1"
     status = request.args.get("status") if watchlist_only else None
     if status not in ("Plan to Watch", "Watching", "Completed", "Dropped"):
         status = None
-    term = request.args.get("q", "").strip()[:150].replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    exact = request.args.get("q", "").strip()[:150]
+    term = exact.replace("!", "!!").replace("%", "!%").replace("_", "!_")
     pattern = "%" + term + "%"
     with connect() as connection:
-        if request.args.get("shelves") == "1" and not watchlist_only and not term and person_id is None and genre is None:
+        if (request.args.get("shelves") == "1" and not watchlist_only and not term and
+                person_id is None and genre is None and not has_box and not any(filters.values())):
             shelves = connection.execute(f"""
                 WITH grouped AS (
                     SELECT t.title_id,
@@ -193,10 +233,17 @@ def browse_catalog():
             shelves = []
         result = connection.execute(f"""
             WITH matches AS (
-                SELECT t.title_id,t.name,t.release_year,t.avg_rating,w.status AS watch_status,w.last_episode_id
+                SELECT t.title_id,t.name,t.release_year,t.avg_rating,w.status AS watch_status,w.last_episode_id,
+                    lower(t.name)=lower(%(exact)s) AS exact_title,
+                    w.added_at AS watch_added, COALESCE(w.updated_at,w.added_at) AS watch_updated
                 FROM title t
                 LEFT JOIN watchlist_entry w ON w.title_id=t.title_id AND w.user_id=%(user)s
                 WHERE ({categories.get(category, "TRUE")})
+                  AND (%(year_from)s::int IS NULL OR t.release_year >= %(year_from)s)
+                  AND (%(year_to)s::int IS NULL OR t.release_year <= %(year_to)s)
+                  AND (%(runtime_min)s::int IS NULL OR t.runtime_min >= %(runtime_min)s)
+                  AND (%(runtime_max)s::int IS NULL OR t.runtime_min <= %(runtime_max)s)
+                  AND (NOT %(has_box)s OR EXISTS (SELECT FROM box_office b WHERE b.title_id=t.title_id))
                   AND (NOT %(watchlist)s OR w.user_id IS NOT NULL)
                   AND (%(status)s::text IS NULL OR w.status::text=%(status)s)
                   AND (%(person)s::bigint IS NULL OR EXISTS (
@@ -223,12 +270,72 @@ def browse_catalog():
                 FROM catalog WHERE catalog.title_id=p.title_id
             ) c
         """, {"user": user_id, "watchlist": watchlist_only, "person": person_id, "status": status, "genre": genre,
-              "empty": not term, "pattern": pattern, "offset": (page - 1) * 30}).fetchone()
+              "empty": not term, "exact": exact, "pattern": pattern, "has_box": has_box,
+              "offset": (page - 1) * 30, **filters}).fetchone()
         dashboard = connection.execute("""
             SELECT status, count(*) AS total FROM watchlist_entry
             WHERE user_id=%s GROUP BY status ORDER BY status
         """, (user_id,)).fetchall() if user_id is not None else []
     return jsonify(**result, shelves=shelves, dashboard=dashboard, page=page, page_size=30)
+
+@app.get("/api/genres")
+def genres():
+    with connect() as connection:
+        return jsonify(connection.execute("SELECT genre_name FROM genre ORDER BY genre_name").fetchall())
+
+@app.get("/api/box-office")
+def box_office_explorer():
+    market = request.args.get("market", "Worldwide")
+    scope = request.args.get("scope", "lifetime")
+    sources = {"lifetime":"https://www.boxofficemojo.com/title/%",
+               "release":"https://www.boxofficemojo.com/releasegroup/%"}
+    if scope not in sources:
+        return fail("Choose lifetime or release-group grosses.")
+    with connect() as connection:
+        rows = connection.execute("""
+            WITH latest AS (
+                SELECT DISTINCT ON (b.title_id) b.title_id, t.name, t.release_year,
+                       b.gross_amount, b.region, b.currency, b.source, b.retrieved_on
+                FROM box_office b JOIN title t USING (title_id)
+                WHERE b.region=%(market)s AND b.currency='USD' AND b.source LIKE %(source)s
+                  AND (%(year)s::int IS NULL OR t.release_year=%(year)s)
+                  AND (%(genre)s::text IS NULL OR EXISTS (
+                      SELECT FROM title_genre tg JOIN genre g USING (genre_id)
+                      WHERE tg.title_id=t.title_id AND g.genre_name=%(genre)s))
+                ORDER BY b.title_id,b.retrieved_on DESC,b.as_of_date DESC NULLS LAST,b.box_office_id DESC
+            )
+            SELECT *, rank() OVER (ORDER BY gross_amount DESC) AS rank
+            FROM latest ORDER BY gross_amount DESC,name,title_id LIMIT 25
+        """, {"market":market, "source":sources[scope], "year":request.args.get("year", type=int),
+              "genre":request.args.get("genre") or None}).fetchall()
+    return jsonify(rows)
+
+@app.get("/api/continue-watching")
+@member
+def continue_watching():
+    with connect() as connection:
+        rows = connection.execute("""
+            SELECT t.title_id,t.name,t.format,w.last_episode_id,last.name AS last_name,
+                   upcoming.episode_id AS next_episode_id,upcoming.name AS next_name,
+                   upcoming.season_no,upcoming.episode_no,progress.*
+            FROM watchlist_entry w JOIN title t USING (title_id)
+            LEFT JOIN episode last ON last.episode_id=w.last_episode_id
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS episodes_in_catalog,
+                       count(*) FILTER (WHERE (e.season_no,e.episode_no) <=
+                           (last.season_no,last.episode_no)) AS episodes_watched
+                FROM episode e WHERE e.title_id=w.title_id
+            ) progress
+            LEFT JOIN LATERAL (
+                SELECT episode_id,name,season_no,episode_no FROM episode e
+                WHERE e.title_id=w.title_id AND (last.episode_id IS NULL
+                    OR (e.season_no,e.episode_no)>(last.season_no,last.episode_no))
+                ORDER BY e.season_no,e.episode_no LIMIT 1
+            ) upcoming ON true
+            WHERE w.user_id=%s AND w.status='Watching'
+            ORDER BY COALESCE(w.updated_at,w.added_at) DESC,w.entry_id DESC LIMIT 6
+        """, (g.user["user_id"],)).fetchall()
+    return jsonify(rows)
 
 @app.get("/api/titles/<int(signed=True):title_id>")
 def detail(title_id):
@@ -245,7 +352,9 @@ def detail(title_id):
         ).fetchall()
         box = connection.execute("SELECT * FROM box_office WHERE title_id=%s ORDER BY region,as_of_date DESC",(title_id,)).fetchall()
         reviews = connection.execute("SELECT * FROM review_history WHERE title_id=%s ORDER BY created_at DESC",(title_id,)).fetchall()
-    return jsonify(title=title,episodes=episodes,credits=credits,box_office=box,reviews=reviews)
+        ratings = connection.execute("SELECT rating,count(*) AS total FROM review WHERE title_id=%s GROUP BY rating ORDER BY rating",
+                                     (title_id,)).fetchall()
+    return jsonify(title=title,episodes=episodes,credits=credits,box_office=box,reviews=reviews,ratings=ratings)
 
 @app.get("/api/reviews")
 @member
@@ -269,6 +378,17 @@ def watchlist(title_id):
                 return fail("Choose a valid watch status.")
             if episode_id is not None:
                 episode_id = integer(episode_id)
+            if "previous_episode_id" in form:
+                previous_id = form["previous_episode_id"]
+                changed = connection.execute("""
+                    UPDATE watchlist_entry SET last_episode_id=%s
+                    WHERE user_id=%s AND title_id=%s AND status='Watching'
+                    AND last_episode_id IS NOT DISTINCT FROM %s
+                """,(episode_id,g.user["user_id"],title_id,
+                     integer(previous_id) if previous_id is not None else None))
+                if not changed.rowcount:
+                    return fail("Your progress has changed. Refresh and try again.",409)
+                return jsonify(ok=True)
             connection.execute("""
                 INSERT INTO watchlist_entry(user_id,title_id,status,last_episode_id) VALUES (%s,%s,%s,%s)
                 ON CONFLICT(user_id,title_id) DO UPDATE
@@ -314,6 +434,17 @@ RESOURCES = {
     "reviews": ("review","review_id",[]),
 }
 
+@app.get("/api/admin/audit")
+@admin
+def admin_audit():
+    with connect() as connection:
+        rows = connection.execute("""
+            SELECT a.audit_id,a.occurred_at,a.actor_id,u.username,a.resource,a.record_key,a.action,a.changed_fields
+            FROM admin_audit a LEFT JOIN users u ON u.user_id=a.actor_id
+            ORDER BY a.audit_id DESC LIMIT 100
+        """).fetchall()
+    return jsonify(rows)
+
 @app.route("/api/admin/<resource>",methods=["GET","POST"])
 @app.route("/api/admin/<resource>/<int(signed=True):record_id>",methods=["PATCH","DELETE"])
 @admin
@@ -330,6 +461,7 @@ def administration(resource,record_id=None):
                 fields=sql.SQL("user_id,username,email,country,role,joined_at")
             rows=connection.execute(sql.SQL("SELECT {} FROM {} ORDER BY {}").format(fields,sql.Identifier(table),sql.Identifier(key))).fetchall()
             return jsonify(rows)
+        connection.execute("SELECT set_config('screenshelf.admin_id', %s, true)",(str(g.user["user_id"]),))
         if request.method=="DELETE":
             if resource=="users":
                 target=connection.execute("SELECT role FROM users WHERE user_id=%s",(record_id,)).fetchone()
@@ -378,9 +510,12 @@ def assign_genres(title_id):
     with connect() as connection:
         if not connection.execute("SELECT title_id FROM title WHERE title_id=%s FOR UPDATE",(title_id,)).fetchone():
             return fail("Title not found.",404)
-        connection.execute("DELETE FROM title_genre WHERE title_id=%s",(title_id,))
-        for genre_id in genre_ids:
-            connection.execute("INSERT INTO title_genre(title_id,genre_id) VALUES (%s,%s)",(title_id,genre_id))
+        connection.execute("SELECT set_config('screenshelf.admin_id', %s, true)",(str(g.user["user_id"]),))
+        connection.execute("DELETE FROM title_genre WHERE title_id=%s AND NOT (genre_id=ANY(%s::bigint[]))",
+                           (title_id,genre_ids))
+        connection.execute("""INSERT INTO title_genre(title_id,genre_id)
+            SELECT %s,genre_id FROM unnest(%s::bigint[]) AS ids(genre_id)
+            ON CONFLICT DO NOTHING""",(title_id,genre_ids))
     return jsonify(ok=True)
 
 @app.errorhandler(ValueError)

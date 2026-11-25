@@ -6,6 +6,8 @@ const cards = new Map();
 let detailRequest;
 let toastTimer;
 let searchTimer;
+let pendingSave;
+const watchUpdates=new Set();
 let viewRequest=0;
 let adminRequest=0;
 const motion = {duration:240,ease:[.22,1,.36,1]};
@@ -36,11 +38,21 @@ function button(text,handler,className="outline") {
     item.addEventListener("click",handler);
     return item;
 }
-function notify(message) {
-    $("toast").textContent=message;
-    $("toast").classList.add("visible");
+function notify(message,undo) {
+    const toast=$("toast"),action=$("toast-action");
+    const dialogs=document.querySelectorAll("dialog[open]");
+    (dialogs[dialogs.length-1]||document.body).append(toast);
+    $("toast-message").textContent=message;
+    action.hidden=!undo;
+    action.onclick=undo?()=>busy(action,undo):null;
+    toast.inert=false;
+    toast.classList.add("visible");
     clearTimeout(toastTimer);
-    toastTimer=setTimeout(()=>$("toast").classList.remove("visible"),3500);
+    toastTimer=setTimeout(()=>{
+        if(toast.contains(document.activeElement)) action.blur();
+        toast.inert=true;
+        toast.classList.remove("visible");
+    },undo?8000:3500);
 }
 async function api(path,method="GET",body,signal) {
     const response=await fetch("/api/"+path,{method,signal,headers:{"Content-Type":"application/json","X-CSRF-Token":state.csrf},body:body===undefined?undefined:JSON.stringify(body)});
@@ -87,7 +99,9 @@ function skeleton(target,loading,template="loading-template") {
 }
 function openDialog(dialog) {
     dialog.returnFocus=document.activeElement;
+    if(dialog.id==="details") dialog.returnScroll=window.scrollY;
     dialog.showModal();
+    dialog.scrollTop=0;
     document.documentElement.classList.add("modal-open");
     animate(dialog,[{opacity:.15,transform:"translateY(12px) scale(.99)"},{opacity:1,transform:"none"}],{duration:245});
 }
@@ -103,6 +117,7 @@ async function closeDialog(dialog) {
     delete dialog.dataset.closing;
     if(!document.querySelector("dialog[open]")) document.documentElement.classList.remove("modal-open");
     dialog.returnFocus?.focus({preventScroll:true});
+    if(dialog.id==="details") window.scrollTo({top:dialog.returnScroll,behavior:"instant"});
 }
 for(const dialog of document.querySelectorAll("dialog")) {
     dialog.querySelector("[data-close]")?.addEventListener("click",()=>closeDialog(dialog));
@@ -170,12 +185,18 @@ let watchStatus;
 let showAllTitles=false;
 const browsingContexts=new Map();
 const resultsGrid=el("div","","gallery results-grid");
-const catalogParameters=["category","genre","q","sort","page","person","mode"];
+const facetLabels={year_from:"From",year_to:"Through",runtime_min:"Min runtime",runtime_max:"Max runtime",box_office:"Has box office"};
+let facets={};
+const catalogParameters=["category","genre","q","sort","page","person","mode",...Object.keys(facetLabels)];
 function readCatalogLocation() {
     const params=new URLSearchParams(location.search);
     const category=params.get("category");
     state.filter=["movies","series","anime"].includes(category)?category:"all";
     genreFilter=params.get("genre")?.slice(0,150)||null;
+    facets=Object.fromEntries(Object.keys(facetLabels).flatMap(key=>{
+        const value=params.get(key);
+        return value&&/^\d{1,4}$/.test(value)?[[key,value]]:[];
+    }));
     $("search").value=(params.get("q")||"").slice(0,150);
     const sort=params.get("sort");
     $("sort").value=["new","rating"].includes(sort)?sort:"name";
@@ -194,7 +215,7 @@ function updateCatalogLocation(method) {
         genre:genreFilter,q:$("search").value.trim(),
         sort:$("sort").value==="name"?"":$("sort").value,
         person:personFilter,mode:showAllTitles?"all":"",
-        page:catalogPage>1?catalogPage:null
+        page:catalogPage>1?catalogPage:null,...facets
     };
     for(const [key,value] of Object.entries(filters)) if(value) url.searchParams.set(key,value);
     if(url.href!==location.href) history[method](history.state,"",url.href);
@@ -211,9 +232,11 @@ function updateCategoryControls() {
     }
 }
 function resetFilters() {
+    hideSuggestions();
     state.filter="all";
     personFilter=null;
     genreFilter=null;
+    facets={};
     watchStatus=null;
     catalogPage=1;
     $("search").value="";
@@ -222,6 +245,64 @@ function resetFilters() {
     $("search").focus({preventScroll:true});
     requestCatalog("pushState");
 }
+function renderFacets() {
+    const form=$("advanced-filters");
+    form.elements.genre.value=genreFilter||"";
+    for(const key of Object.keys(facetLabels)) {
+        if(key==="box_office") form.elements[key].checked=facets[key]==="1";
+        else form.elements[key].value=facets[key]||"";
+    }
+    const chips=$("filter-chips");
+    chips.replaceChildren(...Object.entries(facets).map(([key,value])=>{
+        const label=facetLabels[key]+(key==="box_office"?"":" "+value);
+        const chip=button(label+" ×",()=>{
+            delete facets[key];
+            catalogPage=1;
+            $("filter-toggle").focus({preventScroll:true});
+            requestCatalog("pushState");
+        },"filter-chip");
+        chip.setAttribute("aria-label","Remove filter "+label);
+        return chip;
+    }));
+    chips.hidden=!chips.children.length;
+}
+let genresRequest;
+function loadGenreOptions() {
+    genresRequest??=api("genres").then(genres=>{
+        for(const select of [$("catalog-genre"),$("box-genre")]) {
+            for(const row of genres) {
+                const option=el("option",row.genre_name);
+                option.value=row.genre_name;
+                select.append(option);
+            }
+        }
+        $("catalog-genre").value=genreFilter||"";
+    }).catch(error=>{genresRequest=null;throw error;});
+    return genresRequest;
+}
+$("filter-toggle").onclick=()=>{
+    const form=$("advanced-filters");
+    form.hidden=!form.hidden;
+    $("filter-toggle").setAttribute("aria-expanded",String(!form.hidden));
+    if(!form.hidden) {
+        scrollToCatalog({focus:false});
+        loadGenreOptions().catch(error=>notify(error.message));
+    }
+};
+$("advanced-filters").onsubmit=event=>{
+    event.preventDefault();
+    const values=Object.fromEntries(new FormData(event.currentTarget));
+    for(const [minimum,maximum] of [["year_from","year_to"],["runtime_min","runtime_max"]]) {
+        if(values[minimum]&&values[maximum]&&Number(values[minimum])>Number(values[maximum])) {
+            notify("The minimum must be at or below the maximum.");
+            return;
+        }
+    }
+    genreFilter=values.genre||null;
+    facets=Object.fromEntries(Object.keys(facetLabels).filter(key=>values[key]).map(key=>[key,values[key]]));
+    catalogPage=1;
+    requestCatalog("pushState");
+};
 async function refreshCatalog(landing) {
     if(state.active) {
         const id=state.active.title_id;
@@ -236,8 +317,10 @@ async function refreshCatalog(landing) {
         sort:$("sort").value,page:catalogPage,watchlist:state.view==="watchlist"?"1":"0"});
     if(personFilter) params.set("person",personFilter);
     if(genreFilter) params.set("genre",genreFilter);
+    for(const [key,value] of Object.entries(facets)) params.set(key,value);
     if(watchStatus&&state.view==="watchlist") params.set("status",watchStatus);
-    const browseMode=state.view==="catalog"&&!personFilter&&!genreFilter&&!$("search").value.trim()&&$("sort").value==="name";
+    const browseMode=state.view==="catalog"&&!personFilter&&!genreFilter&&!Object.keys(facets).length&&!$("search").value.trim()&&$("sort").value==="name";
+    renderFacets();
     $("active-genre").hidden=!genreFilter;
     $("active-genre-name").textContent=genreFilter||"";
     if(browseMode&&!showAllTitles) params.set("shelves","1");
@@ -272,6 +355,9 @@ async function refreshCatalog(landing) {
             return control;
         }));
         renderCards();
+        renderSuggestions(result.items,params.get("q"));
+        if(browseMode&&state.user) loadContinueWatching(controller.signal).catch(()=>{});
+        else $("continue-watching").hidden=true;
         skeleton($("view-loading"),false);
         $("result-count").textContent=result.total+(result.total===1?" title":" titles");
         $("catalog-pages").hidden=pages===1||result.shelves.length>0;
@@ -369,7 +455,11 @@ function updateCard(card,title) {
     score.textContent=title.watch_status||(title.avg_rating?"★ "+Number(title.avg_rating).toFixed(1):"");
     score.hidden=!score.textContent;
     const save=card.querySelector(".save-button");
-    save.textContent=title.watch_status?"✓":"+";
+    const icon=title.watch_status?"✓":"+";
+    if(save.textContent!==icon) {
+        save.textContent=icon;
+        if(card.isConnected) animate(save,[{scale:.82},{scale:1}],{duration:185});
+    }
     save.setAttribute("aria-label",(title.watch_status?"Remove ":"Add ")+title.name+(title.watch_status?" from":" to")+" watchlist");
     save.setAttribute("aria-pressed",String(Boolean(title.watch_status)));
 }
@@ -469,13 +559,14 @@ function renderCards() {
             if(!rows.has(genre)) {
                 const row=el("section","","genre-row");
                 const heading=el("header","","shelf-heading");
-                const more=button("See all "+genre,()=>{
+                const more=button("See all",()=>{
                     genreFilter=genre;
                     state.filter=key;
                     updateCategoryControls();
                     catalogPage=1;
                     requestCatalog("pushState",scrollToCatalog({wait:true}));
                 },"text-button shelf-more");
+                more.setAttribute("aria-label","See all "+genre+" "+label.toLowerCase());
                 heading.append(el("h4",genre),more);
                 row.append(heading,createShelf(heading,genre));
                 shelfReveal.observe(row.lastElementChild);
@@ -496,22 +587,57 @@ function renderCards() {
         $("empty").textContent=emptyWatchlist?"Your watchlist is empty.":"No titles match your filters.";
         $("empty").append(emptyWatchlist
             ?button("Discover titles",()=>setView("catalog"))
-            :button("Reset filters",resetFilters));
+            :button("Clear filters",resetFilters));
     }
 }
 async function toggleWatch(title) {
-    if(!requireAccount("Sign in to save "+title.name+" to your watchlist.")) return;
-    const removing=Boolean(title.watch_status);
-    await api("watchlist/"+title.title_id,removing?"DELETE":"PUT",removing?undefined:{status:"Plan to Watch",last_episode_id:null});
-    await refreshCatalog();
-    if(state.active?.title_id===title.title_id) renderDetail();
-    notify(removing?"Removed from your watchlist.":"Added to your watchlist.");
+    if(!state.user) {
+        pendingSave=title;
+        showAccount("login","Sign in to save "+title.name+" to your watchlist.");
+        return;
+    }
+    const previous={status:title.watch_status,last_episode_id:title.last_episode_id};
+    const next={status:previous.status?null:"Plan to Watch",last_episode_id:null};
+    await writeWatch(title,next,previous);
+}
+async function writeWatch(title,next,previous,allowUndo=true) {
+    const id=title.title_id;
+    if(watchUpdates.has(id)) return;
+    watchUpdates.add(id);
+    function preview(entry) {
+        const fields={watch_status:entry.status,last_episode_id:entry.last_episode_id};
+        for(const item of state.titles) if(item.title_id===id) Object.assign(item,fields);
+        const card=cards.get(id);
+        if(card) updateCard(card,{...card.titleData,...fields});
+        if(state.active?.title_id===id) {
+            Object.assign(state.active,fields);
+            $("detail-save").textContent=entry.status?"Manage progress":"＋ Add to watchlist";
+        }
+    }
+    preview(next);
+    try {
+        await api("watchlist/"+id,next.status?"PUT":"DELETE",next.status?next:undefined);
+    } catch(error) {
+        preview(previous);
+        throw error;
+    } finally {
+        watchUpdates.delete(id);
+    }
+    notify(next.status?"Added to watchlist.":"Removed from watchlist.",
+        allowUndo?()=>writeWatch(title,previous,next,false):null);
+    try {
+        await refreshCatalog();
+        if(state.active?.title_id===id) renderDetail();
+    } catch(error) {
+        console.warn("Watchlist saved, but the catalog refresh failed.",error);
+    }
 }
 async function setView(view) {
-    if(view!=="catalog"&&!requireAccount(view==="reviews"?"Sign in to see your reviews.":"Sign in to see your watchlist.")) return;
+    if(!["catalog","box-office"].includes(view)&&!requireAccount(view==="reviews"?"Sign in to see your reviews.":"Sign in to see your watchlist.")) return;
     if(view===state.view) return;
+    hideSuggestions();
     const request=++viewRequest;
-    browsingContexts.set(state.view,{filter:state.filter,catalogPage,personFilter,genreFilter,watchStatus,
+    browsingContexts.set(state.view,{filter:state.filter,catalogPage,personFilter,genreFilter,watchStatus,facets,
         query:$("search").value,sort:$("sort").value,scroll:window.scrollY});
     state.view=view;
     catalogRequest?.abort();
@@ -520,19 +646,26 @@ async function setView(view) {
     catalogPage=context?.catalogPage||1;
     personFilter=context?.personFilter;
     genreFilter=context?.genreFilter;
+    facets=context?.facets||{};
     watchStatus=context?.watchStatus;
     state.filter=context?.filter||"all";
     $("search").value=context?.query||"";
     $("sort").value=context?.sort||"name";
+    for(const option of document.querySelectorAll("[data-watch-sort]")) option.hidden=view!=="watchlist";
     updateCategoryControls();
     for(const control of document.querySelectorAll("[data-view]")) control.setAttribute("aria-pressed",String(control.dataset.view===view));
     $("hero").hidden=view!=="catalog"||!$("featured-title").textContent;
-    $("library-heading").textContent={catalog:"Browse catalog",watchlist:"Your watchlist",reviews:"Your reviews",admin:"Catalog workspace"}[view];
+    $("library-heading").textContent={catalog:"Browse catalog",watchlist:"Your watchlist",reviews:"Your reviews",admin:"Catalog workspace","box-office":"Box office"}[view];
     $("catalog-tools").hidden=!["catalog","watchlist"].includes(view);
+    $("advanced-filters").hidden=true;
+    $("filter-toggle").setAttribute("aria-expanded","false");
     $("catalog-tools").dataset.catalogView=view;
     $("gallery").hidden=$("catalog-tools").hidden;
     $("catalog-pages").hidden=true;
     $("watch-summary").hidden=true;
+    $("continue-watching").hidden=true;
+    $("filter-chips").hidden=true;
+    $("box-office-view").hidden=view!=="box-office";
     $("active-genre").hidden=true;
     $("review-history").hidden=view!=="reviews";
     $("admin-workspace").hidden=view!=="admin";
@@ -546,6 +679,10 @@ async function setView(view) {
     try {
         if(view==="reviews") await showHistory();
         else if(view==="admin") await loadAdmin();
+        else if(view==="box-office") {
+            loadGenreOptions().catch(error=>notify(error.message));
+            await loadBoxOffice();
+        }
         else await refreshCatalog();
     } catch(error){
         if(request===viewRequest) {$("result-count").textContent="Unavailable";notify(error.message);}
@@ -558,6 +695,104 @@ async function setView(view) {
     }
 }
 for(const control of document.querySelectorAll("[data-view]")) control.onclick=()=>setView(control.dataset.view);
+
+async function loadContinueWatching(signal) {
+    const rows=await api("continue-watching","GET",undefined,signal);
+    if(signal?.aborted||state.view!=="catalog"||!state.user) return;
+    const previousFocus=document.activeElement?.dataset.progressTitle;
+    $("continue-items").replaceChildren(...rows.map(row=>{
+        const card=el("article","","continue-card");
+        const title=button(row.name,()=>busy(title,async()=>{
+            const detail=await api("titles/"+row.title_id);
+            await showDetails(detail.title,detail);
+            selectTab("progress");
+            $("tab-progress").focus({preventScroll:true});
+        }),"text-button continue-title");
+        const poster=el("span","","poster");
+        poster.setAttribute("aria-hidden","true");
+        artwork(poster,row);
+        const copy=el("span","","continue-copy");
+        copy.append(title);
+        if(row.last_name) copy.append(el("span","Last watched: "+row.last_name));
+        if(row.next_name) copy.append(el("span","Next in catalog: S"+row.season_no+" E"+row.episode_no+" · "+row.next_name));
+        else if(row.format==="Series") copy.append(el("span","No later episode in the catalog"));
+        else copy.append(el("span","Watching"));
+        if(row.episodes_in_catalog>0) {
+            const label=row.episodes_watched+" of "+row.episodes_in_catalog+" catalog episodes watched";
+            const progress=el("progress");
+            progress.max=row.episodes_in_catalog;
+            progress.value=row.episodes_watched;
+            progress.setAttribute("aria-label",label);
+            copy.append(progress,el("small",label));
+        }
+        if(row.next_episode_id!=null) {
+            const watched=button("Mark watched",()=>busy(watched,async()=>{
+                try {
+                    await api("watchlist/"+row.title_id,"PUT",{status:"Watching",
+                        last_episode_id:row.next_episode_id,previous_episode_id:row.last_episode_id});
+                } catch(error) {
+                    await loadContinueWatching();
+                    throw error;
+                }
+                await loadContinueWatching();
+                notify("Marked S"+row.season_no+" E"+row.episode_no+" watched.");
+            }),"outline");
+            watched.dataset.progressTitle=String(row.title_id);
+            copy.append(watched);
+        }
+        if(previousFocus===String(row.title_id)) requestAnimationFrame(()=>
+            (copy.querySelector("[data-progress-title]")||title).focus({preventScroll:true}));
+        card.append(poster,copy);
+        return card;
+    }));
+    $("continue-watching").hidden=!rows.length;
+}
+
+const usd=new Intl.NumberFormat(undefined,{style:"currency",currency:"USD",maximumFractionDigits:0});
+let boxRequest;
+async function loadBoxOffice() {
+    boxRequest?.abort();
+    const controller=new AbortController();
+    boxRequest=controller;
+    const chart=$("box-office-rankings");
+    chart.setAttribute("aria-busy","true");
+    try {
+        const params=new URLSearchParams(new FormData($("box-office-filters")));
+        const rows=await api("box-office?"+params,"GET",undefined,controller.signal);
+        if(controller.signal.aborted||state.view!=="box-office") return;
+        $("result-count").textContent=rows.length+" ranked films";
+        const max=Number(rows[0]?.gross_amount)||1;
+        chart.replaceChildren(...rows.map(row=>{
+            const item=el("article","","gross-row");
+            const title=button(row.name+" ("+row.release_year+")",()=>busy(title,async()=>{
+                const detail=await api("titles/"+row.title_id);
+                await showDetails(detail.title,detail);
+            }),"text-button");
+            const meter=el("meter");
+            meter.max=max;
+            meter.value=Number(row.gross_amount);
+            meter.setAttribute("aria-label",row.name+" relative gross");
+            const source=el("a","Source ↗");
+            source.href=row.source;
+            source.target="_blank";
+            source.rel="noopener noreferrer";
+            const date=new Date(row.retrieved_on).toLocaleDateString(undefined,{dateStyle:"medium",timeZone:"UTC"});
+            item.append(el("span",String(row.rank),"gross-rank"),title,el("strong",usd.format(meter.value)),meter,
+                el("small","Retrieved "+date,"muted"),source);
+            return item;
+        }));
+        if(!rows.length) chart.append(el("p","No sourced figures match these filters.","empty"));
+    } catch(error) {
+        if(error.name!=="AbortError") throw error;
+    } finally {
+        if(boxRequest===controller) chart.removeAttribute("aria-busy");
+    }
+}
+$("box-office-filters").onsubmit=event=>{
+    event.preventDefault();
+    loadBoxOffice().catch(error=>notify(error.message));
+};
+
 for(const control of document.querySelectorAll("[data-filter]")) control.onclick=()=>{
     genreFilter=null;
     state.filter=control.dataset.filter;
@@ -568,9 +803,53 @@ for(const control of document.querySelectorAll("[data-filter]")) control.onclick
 $("search").oninput=()=>{
     personFilter=null;
     catalogPage=1;
+    hideSuggestions();
     clearTimeout(searchTimer);
     searchTimer=setTimeout(()=>requestCatalog("replaceState"),200);
 };
+const search=$("search"),suggestions=$("search-suggestions");
+function hideSuggestions() {
+    $("search-suggestions").hidden=true;
+}
+function renderSuggestions(items,query) {
+    const field=search.closest(".search-field");
+    const term=(query||"").trim().toLowerCase();
+    if(state.view!=="catalog"||term.length<2||search.value.trim().toLowerCase()!==term
+        ||!field.contains(document.activeElement)) return;
+    const matches=items.filter(title=>title.name.toLowerCase().includes(term)).slice(0,5);
+    suggestions.replaceChildren(...matches.map(title=>{
+        const result=button("",()=>{
+            search.focus({preventScroll:true});
+            hideSuggestions();
+            showDetails(title);
+        },"search-suggestion");
+        const poster=el("span","","poster");
+        poster.setAttribute("aria-hidden","true");
+        artwork(poster,title,true);
+        const label=el("span","","suggestion-label");
+        label.append(el("strong",title.name),el("small",[title.release_year,type(title)].filter(Boolean).join(" · ")));
+        result.append(poster,label);
+        return result;
+    }));
+    suggestions.hidden=!matches.length;
+    if(matches.length) animate(suggestions,enter,{duration:165});
+}
+search.closest(".search-field").addEventListener("focusout",event=>{
+    if(!event.currentTarget.contains(event.relatedTarget)) hideSuggestions();
+});
+search.closest(".search-field").addEventListener("keydown",event=>{
+    if(suggestions.hidden) return;
+    const options=[search,...suggestions.children];
+    const current=options.indexOf(document.activeElement);
+    if(event.key==="ArrowDown"||event.key==="ArrowUp") {
+        event.preventDefault();
+        options[(current+(event.key==="ArrowDown"?1:-1)+options.length)%options.length].focus();
+    } else if(event.key==="Escape"||(event.key==="Enter"&&current===0)) {
+        event.preventDefault();
+        search.focus();
+        hideSuggestions();
+    }
+});
 $("sort").onchange=()=>{catalogPage=1;requestCatalog("pushState");};
 function focusSearch() {
     $("search").focus({preventScroll:true});
@@ -589,17 +868,24 @@ document.addEventListener("keydown",async event=>{
     }
 });
 
+const accountModes={
+    login:["Welcome back.","Sign in"],
+    register:["Create an account","Create account"],
+    profile:["Your account","Save profile"]
+};
 function showAccount(mode,reason="") {
     state.accountMode=mode;
     const profile=mode==="profile",register=mode==="register";
     const dialog=$("account");
-    $("account-heading").textContent=profile?"Your account.":register?"Make it yours.":"Welcome back.";
+    const [heading,submitText]=accountModes[mode];
+    $("account-heading").textContent=heading;
     $("account-context").textContent=reason;
     $("account-context").hidden=!reason;
     $("username-label").hidden=!profile&&!register;
     $("country-label").hidden=!profile;
     $("email-label").hidden=profile;
     $("password-label").hidden=profile;
+    $("password-field-label").textContent=register?"Password (at least 12 characters)":"Password";
     const form=$("account-form");
     const email=dialog.open?form.elements.email.value:"";
     form.reset();
@@ -607,32 +893,54 @@ function showAccount(mode,reason="") {
     form.elements.username.required=profile||register;
     form.elements.email.required=!profile;
     form.elements.password.required=!profile;
+    form.elements.username.disabled=!profile&&!register;
+    form.elements.country.disabled=!profile;
+    form.elements.email.disabled=profile;
+    form.elements.password.disabled=profile;
+    form.elements.password.minLength=register?12:1;
     form.elements.password.autocomplete=register?"new-password":"current-password";
     if(profile) {
         form.elements.username.value=state.user.username;
         form.elements.country.value=state.user.country||"";
     }
     form.querySelector(".form-error").textContent="";
-    $("account-submit").textContent=profile?"Save profile":register?"Create account":"Sign in";
+    $("account-submit").textContent=submitText;
     $("account-switch").hidden=profile;
-    $("account-switch").textContent=register?"Already a member? Sign in":"Create an account";
+    $("account-switch").textContent=mode==="login"?"Create an account":"Back to sign in";
     $("logout").hidden=!profile;
     if(!dialog.open) openDialog(dialog);
     (profile||register?form.elements.username:form.elements.email).focus({preventScroll:true});
 }
 $("account-button").onclick=()=>showAccount(state.user?"profile":"login");
-$("account-switch").onclick=()=>showAccount(state.accountMode==="login"?"register":"login",$("account-context").textContent);
+$("account").addEventListener("close",()=>{pendingSave=null;});
+$("account-switch").onclick=()=>showAccount(state.accountMode==="login"?"register":"login");
 $("account-form").onsubmit=async event=>{
     event.preventDefault();
     const form=event.currentTarget,submit=$("account-submit");
     setPending(submit,true);
     try {
-        await api(state.accountMode==="profile"?"profile":state.accountMode,state.accountMode==="profile"?"PATCH":"POST",Object.fromEntries(new FormData(form)));
-        await loadSession();await refreshCatalog();
+        const mode=state.accountMode;
+        const formValues=Object.fromEntries(new FormData(form));
+        await api(mode,mode==="profile"?"PATCH":"POST",formValues);
+        await loadSession();
+        const save=pendingSave;
+        pendingSave=null;
         await closeDialog($("account"));
+        if(save) {
+            const {title}=await api("titles/"+save.title_id);
+            if(!title.watch_status) {
+                await writeWatch(title,{status:"Plan to Watch",last_episode_id:null},
+                    {status:null,last_episode_id:null});
+                return;
+            }
+        }
+        await refreshCatalog();
         if(state.active) renderDetail();
         notify(state.accountMode==="profile"?"Profile updated.":"Welcome, "+state.user.username+".");
-    } catch(error) {form.querySelector(".form-error").textContent=error.message;}
+    } catch(error) {
+        if($("account").open) form.querySelector(".form-error").textContent=error.message;
+        else notify(error.message);
+    }
     finally {setPending(submit,false);}
 };
 $("logout").onclick=()=>busy($("logout"),async()=>{
@@ -662,6 +970,9 @@ async function showDetails(title,prefetched) {
     skeleton($("panel-progress"),true);
     skeleton($("panel-reviews"),true);
     $("detail-save").disabled=true;
+    $("detail-compare").hidden=title.format!=="Movie";
+    $("detail-compare").disabled=true;
+    updateCompareControls();
     selectTab("overview",false);
     const dialog=$("details");
     if(!dialog.open) openDialog(dialog);
@@ -679,12 +990,122 @@ async function showDetails(title,prefetched) {
         const details=prefetched||await api("titles/"+title.title_id,"GET",undefined,signal);
         if(signal.aborted) return;
         state.active=details.title;state.detail=details;renderDetail();
+        $("detail-compare").disabled=false;
         showRelated(details.title,signal).catch(()=>{});
     } catch(error) {
         if(signal.aborted) return;
         for(const id of ["detail-overview","panel-progress","panel-reviews"]) $(id).textContent=error.message;
     }
 }
+const comparisonTitles=new Map();
+function updateCompareControls() {
+    const count=comparisonTitles.size;
+    $("open-compare").hidden=!count;
+    $("open-compare").textContent="Compare films ("+count+"/2)";
+    $("detail-compare").textContent=comparisonTitles.has(state.active?.title_id)?"Remove from comparison":"Add to comparison";
+}
+function compareGrosses(movies) {
+    const markets=movies.map(movie=>{
+        const rows=new Map();
+        for(const row of movie.box_office) {
+            const match=row.source.match(/^https:\/\/www\.boxofficemojo\.com\/(title|releasegroup)\//);
+            if(!match||row.currency!=="USD") continue;
+            const key=JSON.stringify([match[1],row.region,row.as_of_date,row.retrieved_on]);
+            if(!rows.has(key)||row.box_office_id>rows.get(key).box_office_id) rows.set(key,row);
+        }
+        return rows;
+    });
+    return [...markets[0]].flatMap(([key,left])=>{
+        const right=markets[1].get(key);
+        if(!right) return [];
+        const type=JSON.parse(key)[0]==="title"?"Lifetime":"Release group";
+        return [[type+" · "+left.region,left,right]];
+    });
+}
+async function openComparison() {
+    const dialog=$("comparison");
+    const content=$("compare-content");
+    const ids=[...comparisonTitles.keys()];
+    if(dialog.open||!ids.length) return;
+    if(ids.length===1) {
+        const [id]=ids;
+        const remove=button("Remove "+comparisonTitles.get(id),()=>{
+            comparisonTitles.delete(id);
+            closeDialog(dialog);
+            updateCompareControls();
+        },"outline");
+        content.replaceChildren(el("p","Open another film and add it to the comparison."),remove);
+        openDialog(dialog);
+        return;
+    }
+    skeleton(content,true);
+    openDialog(dialog);
+    try {
+        const movies=await Promise.all(ids.map(id=>api("titles/"+id)));
+        if(!dialog.open) return;
+        const table=el("table","","compare-table");
+        const head=el("tr");
+        head.append(el("th","Details"));
+        for(const {title} of movies) {
+            const heading=el("th");
+            const poster=el("span","","poster compare-poster");
+            artwork(poster,title);
+            const remove=button("Remove",()=>{
+                comparisonTitles.delete(title.title_id);
+                updateCompareControls();
+                closeDialog(dialog);
+            },"text-button");
+            remove.setAttribute("aria-label","Remove "+title.name+" from comparison");
+            heading.append(poster,el("strong",title.name),remove);
+            head.append(heading);
+        }
+        const thead=el("thead");thead.append(head);
+        const body=el("tbody");
+        const addRow=(label,values)=>{
+            const row=el("tr");
+            const name=el("th",label);name.scope="row";row.append(name);
+            for(const value of values) {
+                const cell=el("td");
+                cell.append(value);
+                row.append(cell);
+            }
+            body.append(row);
+        };
+        const titles=movies.map(movie=>movie.title);
+        addRow("Release year",titles.map(title=>String(title.release_year||"—")));
+        addRow("Runtime",titles.map(title=>title.runtime_min?title.runtime_min+" min":"—"));
+        addRow("Genres",titles.map(title=>title.genres.join(", ")||"—"));
+        addRow("Rating",titles.map(rating));
+        const grosses=compareGrosses(movies);
+        for(const [label,left,right] of grosses) {
+            addRow(label,[left,right].map(row=>{
+                const source=el("a",usd.format(Number(row.gross_amount))+" ↗");
+                source.href=row.source;source.target="_blank";source.rel="noopener noreferrer";
+                return source;
+            }));
+        }
+        table.append(thead,body);
+        const wrap=el("div","","table-wrap");wrap.append(table);
+        content.replaceChildren(wrap);
+        if(!grosses.length) content.append(el("p","These films have no box-office figures with matching markets and reporting scope.","muted"));
+    } catch(error) { if(dialog.open) content.textContent=error.message; }
+}
+$("open-compare").onclick=openComparison;
+$("detail-compare").onclick=async()=>{
+    const title=state.active;
+    if(title?.format!=="Movie") return;
+    if(comparisonTitles.has(title.title_id)) comparisonTitles.delete(title.title_id);
+    else {
+        if(comparisonTitles.size===2) {notify("Remove a film from the current comparison first.");return;}
+        comparisonTitles.set(title.title_id,title.name);
+    }
+    updateCompareControls();
+    if(comparisonTitles.size===2) {
+        await closeDialog($("details"));
+        $("open-compare").focus({preventScroll:true});
+        openComparison();
+    } else if(comparisonTitles.size) notify("Add one more film to compare.");
+};
 $("details").addEventListener("close",()=>{detailRequest?.abort();state.active=null;state.detail=null;});
 async function showRelated(title,signal) {
     const genre=title.genres[0];
@@ -886,6 +1307,23 @@ function reviewCard(review) {
 function renderReviews() {
     const panel=$("panel-reviews");panel.replaceChildren();
     const own=state.detail.reviews.find(r=>r.user_id===state.user?.user_id);
+    const counts=new Map(state.detail.ratings.map(row=>[row.rating,Number(row.total)]));
+    if(counts.size) {
+        const histogram=el("section","","rating-chart");
+        histogram.append(el("h3","Rating breakdown"));
+        const maximum=Math.max(...counts.values());
+        for(let score=10;score>=1;score--) {
+            const total=counts.get(score)||0;
+            const bar=el("meter");
+            bar.max=maximum;
+            bar.value=total;
+            bar.setAttribute("aria-label",score+" out of 10, "+total+" ratings");
+            const row=el("div","","rating-chart-row");
+            row.append(el("span",score+" / 10"),bar,el("span",String(total)));
+            histogram.append(row);
+        }
+        panel.append(histogram);
+    }
     if(state.user) {
         const form=el("form","","form-stack");
         form.append(el("h3",own?"Your review":"Leave a review"));
@@ -956,8 +1394,27 @@ function labelFor(name){return labels[name]||name.replaceAll("_"," ").replace(/^
 async function loadAdmin() {
     const name=$("admin-resource").value,definition=resources[name];
     const request=++adminRequest;
+    if(name==="audit") {
+        $("admin-add").hidden=true;
+        const records=await api("admin/audit");
+        if(request!==adminRequest||state.view!=="admin") return;
+        $("result-count").textContent=records.length+" recent changes";
+        const header=el("tr");
+        for(const label of ["Time","Administrator","Record","Operation","Changed fields"]) header.append(el("th",label));
+        $("admin-head").replaceChildren(header);
+        $("admin-rows").replaceChildren(...records.map(record=>{
+            const row=el("tr");
+            const key=Object.entries(record.record_key).map(([label,value])=>labelFor(label)+" "+value).join(", ");
+            for(const value of [new Date(record.occurred_at).toLocaleString(),record.username||("Account #"+record.actor_id),
+                labelFor(record.resource)+" · "+key,record.action,record.changed_fields.map(labelFor).join(", ")]) {
+                row.append(el("td",value||"—"));
+            }
+            return row;
+        }));
+        return;
+    }
     const [records,titles]=await Promise.all([api("admin/"+name),api("titles")]);
-    if(request!==adminRequest||state.view!=="admin"||(pendingView&&pendingView!=="admin")) return;
+    if(request!==adminRequest||state.view!=="admin") return;
     state.titles=titles;
     state.adminRows=records;
     $("admin-add").hidden=["users","reviews"].includes(name);
@@ -1070,7 +1527,7 @@ function setupHeroMotion(hero) {
     hero.classList.add("has-ambient-motion");
     sync();
 }
-const featuredTitles=["Inception","Severance","Cowboy Bebop"];
+const featuredTitles=["Inception","The Last of Us","Attack on Titan"];
 let featuredSelection;
 function showFeature(title) {
     if(featuredSelection===title.title_id) return;
@@ -1081,6 +1538,37 @@ function showFeature(title) {
     const atmosphere=hero.querySelector(".hero-atmosphere");
     const cover=poster.firstElementChild.classList.contains("current")
         ?poster.lastElementChild:poster.firstElementChild;
+    const initial=!$("featured-title").textContent;
+    function showCopy() {
+        const content=hero.querySelector(".hero-content");
+        const previous=content.parentElement.querySelector(".hero-copy-exit");
+        if(previous) {cancelMotion(previous);previous.remove();}
+        if(!initial&&!reduced.matches&&window.Motion) {
+            const outgoing=content.cloneNode(true);
+            outgoing.querySelectorAll("[id]").forEach(node=>node.removeAttribute("id"));
+            outgoing.classList.add("hero-copy-exit");
+            outgoing.removeAttribute("aria-live");
+            outgoing.setAttribute("aria-hidden","true");
+            outgoing.inert=true;
+            content.after(outgoing);
+            animate(outgoing,[{opacity:1},{opacity:0}],{duration:260})?.then(()=>outgoing.remove(),()=>outgoing.remove());
+        }
+        $("featured-title").textContent=title.name;
+        $("featured-meta").textContent=[title.release_year,type(title),...title.genres.slice(0,2)].filter(Boolean).join(" · ");
+        $("featured-description").textContent=title.synopsis||"";
+        $("featured-description").hidden=!title.synopsis;
+        $("featured-button").disabled=false;
+        $("featured-button").onclick=()=>showDetails(title);
+        poster.disabled=false;
+        poster.setAttribute("aria-label","View details for "+title.name);
+        poster.onclick=$("featured-button").onclick;
+        const options=$("feature-options");
+        const selected=[...options.children].findIndex(option=>option.dataset.titleId===String(title.title_id));
+        options.style.setProperty("--feature-index",Math.max(0,selected));
+        [...options.children].forEach((option,index)=>option.setAttribute("aria-pressed",String(index===selected)));
+        animate(content,[{opacity:initial ? .35 : 0},{opacity:1}],{duration:260});
+    }
+    if(initial) showCopy();
     artwork(cover,title,true,()=>{
         if(featuredSelection!==title.title_id) return;
         for(const layer of poster.children) {
@@ -1092,21 +1580,8 @@ function showFeature(title) {
         nextLayer.style.backgroundImage=cover.classList.contains("art-ready")?"url("+JSON.stringify(source.url)+")":"none";
         for(const layer of atmosphere.children) layer.classList.toggle("current",layer===nextLayer);
         hero.dataset.category=category(title);
+        if(!initial) showCopy();
     });
-    $("featured-title").textContent=title.name;
-    $("featured-meta").textContent=[title.release_year,type(title),...title.genres.slice(0,2)].filter(Boolean).join(" · ");
-    $("featured-description").textContent=title.synopsis||"";
-    $("featured-description").hidden=!title.synopsis;
-    $("featured-button").disabled=false;
-    $("featured-button").onclick=()=>showDetails(title);
-    poster.disabled=false;
-    poster.setAttribute("aria-label","View details for "+title.name);
-    poster.onclick=$("featured-button").onclick;
-    const options=$("feature-options");
-    const selected=[...options.children].findIndex(option=>option.dataset.titleId===String(title.title_id));
-    options.style.setProperty("--feature-index",Math.max(0,selected));
-    [...options.children].forEach((option,index)=>option.setAttribute("aria-pressed",String(index===selected)));
-    animate(hero.querySelector(".hero-content"),fadeIn,{duration:200});
 }
 async function loadFeatured(catalogLoaded) {
     const results=await Promise.allSettled(featuredTitles.map(async name=>{

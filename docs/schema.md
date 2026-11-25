@@ -84,6 +84,7 @@ erDiagram
         watch_status status
         bigint last_episode_id FK
         timestamptz added_at
+        timestamptz updated_at
     }
     BOX_OFFICE {
         bigint box_office_id PK
@@ -95,6 +96,20 @@ erDiagram
         date as_of_date
         date retrieved_on
         text source
+    }
+    ADMIN_AUDIT {
+        bigint audit_id PK
+        bigint actor_id
+        text resource
+        jsonb record_key
+        text action
+        text_array changed_fields
+        timestamptz occurred_at
+    }
+    AUTH_THROTTLE {
+        text bucket PK
+        integer attempts
+        timestamptz expires_at
     }
 ```
 
@@ -122,8 +137,10 @@ PK identifies the primary key. FK identifies foreign keys. Nullable fields are m
 | PERSON | person_id PK, name, birth_date?, nationality? |
 | CREDIT | credit_id PK, title_id FK, person_id FK, role_type, character_name? |
 | REVIEW | review_id PK, user_id FK, title_id FK, rating, comment?, created_at |
-| WATCHLIST_ENTRY | entry_id PK, user_id FK, title_id FK, status, last_episode_id FK?, added_at |
+| WATCHLIST_ENTRY | entry_id PK, user_id FK, title_id FK, status, last_episode_id FK?, added_at, updated_at? |
 | BOX_OFFICE | box_office_id PK, title_id FK, required_format generated, region, gross_amount, currency, as_of_date?, retrieved_on, source |
+| ADMIN_AUDIT | audit_id PK, actor_id, resource, record_key, action, changed_fields, occurred_at |
+| AUTH_THROTTLE | bucket PK, attempts, expires_at |
 
 Additional unique keys are lower(username), lower(email), genre_name, TITLE(title_id, format), EPISODE(title_id, episode_id), EPISODE(title_id, season_no, episode_no), REVIEW(user_id, title_id), WATCHLIST_ENTRY(user_id, title_id), CREDIT(title_id, person_id, role_type, character_name), and BOX_OFFICE(title_id, region, currency, as_of_date, source). The last two treat NULLs as equal for duplicate detection.
 
@@ -131,4 +148,4 @@ The generated eligibility columns and aggregate cache are explained in report.md
 
 ## Instructor clarification
 
-There are eight main entities and two associative tables. CREDIT is an associative entity carrying role and character attributes. Confirm whether the course's 6–8 limit includes associative entities. The total physical table count is ten. Do not present the physical schema as having only eight tables.
+There are eight main entities, two associative tables, and two operational tables, for twelve physical tables. CREDIT is an associative entity carrying role and character attributes. The audit retains actor IDs even when an account is deleted. AUTH_THROTTLE uses keyed hashes for short-lived request counters. Confirm whether the course's 6–8 limit includes associative entities or operational tables.

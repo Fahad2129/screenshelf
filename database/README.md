@@ -12,7 +12,7 @@ Follow the root README.md for reproducible setup, PostgreSQL configuration, and 
 - seed_catalog_600.sql adds 200 movies, 200 scripted TV series, and 200 anime titles with synopsis excerpts, runtimes, genres, and selected credits. TV series include up to three sample episodes. Sources include [The Movies Dataset](https://www.kaggle.com/datasets/rounakbanik/the-movies-dataset), [TVmaze](https://www.tvmaze.com/api), and [AniList](https://anilist.co/).
 - seed_catalog_600_more.sql adds another 200 movies, 200 scripted TV series, and 200 anime titles with genres, synopses, selected credits, and sample TV episodes from the same sources.
 - seed_catalog_1700.sql adds 567 movies, 567 scripted TV series, and 566 anime titles, with genres, synopsis excerpts, available runtimes and credits, and sample TV episodes.
-- seed_catalog_3000.sql adds 1,000 movies, 1,000 scripted TV series, and 1,000 anime titles with the same catalog metadata and sample TV episodes.
+- seed_catalog_3000.sql adds 1,000 movies, 995 scripted TV series, and 1,000 anime titles with the same catalog metadata and sample TV episodes. The five series tagged Adult are excluded. The application upgrade removes those titles and the genre from existing databases.
 - seed_box_office_mojo.sql adds sourced theatrical grosses for matching films from the [all-time worldwide chart](https://www.boxofficemojo.com/chart/ww_top_lifetime_gross/) and annual worldwide release charts. Worldwide, US and Canada, and international figures are in USD. Worldwide includes the other two markets. The reporting cutoff is unknown, and each row retains its retrieval date and source.
 - rename_schema.sql migrates the original matterdaddy schema to screenshelf.
 

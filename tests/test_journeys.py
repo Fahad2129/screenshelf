@@ -1,5 +1,6 @@
 """Integration test against a disposable database. Creates no persistent test users."""
 import os
+import secrets
 import sys
 import unittest
 from pathlib import Path
@@ -8,6 +9,15 @@ from app import app
 from db import connect
 
 class Journeys(unittest.TestCase):
+    def account_client(self):
+        client=app.test_client()
+        client.environ_base["REMOTE_ADDR"]="2001:db8::"+secrets.token_hex(2)
+        return client
+
+    def auth_request(self,client,path,form):
+        csrf=client.get("/api/session").get_json()["csrf"]
+        return client.post("/api/"+path,json=form,headers={"X-CSRF-Token":csrf})
+
     @classmethod
     def setUpClass(cls):
         cls.email="integration@screenshelf.test"
@@ -22,7 +32,7 @@ class Journeys(unittest.TestCase):
             connection.execute("DELETE FROM users WHERE email IN (%s,%s)",(cls.email,cls.other))
 
     def test_complete_journey(self):
-        client=app.test_client()
+        client=self.account_client()
         def send(path,method="GET",body=None):
             token=client.get("/api/session").get_json()["csrf"]
             return client.open("/api/"+path,method=method,json=body,headers={"X-CSRF-Token":token})
@@ -31,7 +41,16 @@ class Journeys(unittest.TestCase):
         self.assertEqual(client.post("/api/register",json={}).status_code,403)
         self.assertEqual(send("register","POST",{"username":"Integration","email":self.email,"password":"TestPass123!"}).status_code,201)
         self.assertEqual(send("admin/titles").status_code,403)
+        self.assertEqual(send("admin/audit").status_code,403)
         self.assertEqual(send("watchlist/-2","PUT",{"status":"Watching","last_episode_id":-1}).status_code,200)
+        resume=send("continue-watching").get_json()
+        self.assertEqual([(row["title_id"],row["episode_no"]) for row in resume],[(-2,2)])
+        self.assertEqual(resume[0]["episodes_watched"],1)
+        advance={"status":"Watching","last_episode_id":resume[0]["next_episode_id"],"previous_episode_id":-1}
+        self.assertEqual(send("watchlist/-2","PUT",advance).status_code,200)
+        self.assertEqual(send("watchlist/-2","PUT",advance).status_code,409)
+        self.assertEqual(send("continue-watching").get_json()[0]["episodes_watched"],2)
+        self.assertEqual(send("catalog?watchlist=1&sort=updated").get_json()["items"][0]["title_id"],-2)
         dashboard = send("catalog?watchlist=1&status=Watching").get_json()
         self.assertEqual(dashboard["dashboard"], [{"status": "Watching", "total": 1}])
         self.assertEqual([item["title_id"] for item in dashboard["items"]], [-2])
@@ -43,13 +62,14 @@ class Journeys(unittest.TestCase):
         self.assertEqual(send("reviews/-2","PATCH",{"rating":11}).status_code,400)
         self.assertEqual(send("reviews/-2","PATCH",{"rating":7,"comment":"Updated"}).status_code,200)
         self.assertEqual(send("reviews").get_json()[0]["rating"],7)
+        self.assertIn({"rating":7,"total":1},send("titles/-2").get_json()["ratings"])
         with connect() as connection:
             rating=connection.execute("SELECT avg_rating FROM title WHERE title_id=-2").fetchone()["avg_rating"]
             expected=connection.execute("SELECT avg(rating) value FROM review WHERE title_id=-2").fetchone()["value"]
             self.assertEqual(round(rating,2),round(expected,2))
             user=connection.execute("SELECT * FROM users WHERE email=%s",(self.email,)).fetchone()
             self.assertTrue(user["password_hash"].startswith("scrypt:"))
-        other=app.test_client()
+        other=self.account_client()
         token=other.get("/api/session").get_json()["csrf"]
         self.assertEqual(other.post("/api/register",json={"username":"OtherTest","email":self.other,"password":"TestPass123!"},headers={"X-CSRF-Token":token}).status_code,201)
         token=other.get("/api/session").get_json()["csrf"]
@@ -63,6 +83,10 @@ class Journeys(unittest.TestCase):
         self.assertEqual(send("watchlist/-2","DELETE").status_code,200)
         with connect() as connection:
             connection.execute("UPDATE users SET role='Admin' WHERE email=%s",(self.email,))
+        def clear_audit():
+            with connect() as connection:
+                connection.execute("DELETE FROM admin_audit WHERE actor_id=%s",(user["user_id"],))
+        self.addCleanup(clear_audit)
         for resource in ["titles","episodes","genres","people","credits","box-office","users","reviews"]:
             response=send("admin/"+resource)
             self.assertEqual(response.status_code,200,response.get_json())
@@ -80,8 +104,33 @@ class Journeys(unittest.TestCase):
         self.assertEqual(send("admin/episodes/"+str(episode),"PATCH",{"name":"First"}).status_code,200)
         for resource,identifier in [("episodes",episode),("titles",series),("credits",credit),("box-office",box),("titles",title),("genres",genre),("people",person)]:
             self.assertEqual(send("admin/"+resource+"/"+str(identifier),"DELETE").status_code,200)
+        audit=[entry for entry in send("admin/audit").get_json()
+               if entry["actor_id"]==user["user_id"] and entry["resource"]=="title"
+               and entry["record_key"]=={"title_id":title}]
+        self.assertEqual([entry["action"] for entry in audit],["DELETE","UPDATE","INSERT"])
+        self.assertEqual(audit[1]["changed_fields"],["name"])
         self.assertEqual(send("titles/9999999").status_code,404)
         print("Verified account, ownership, progress, review CRUD, trigger average, and admin CRUD.")
+
+    def test_explorer_and_advanced_filters(self):
+        client=app.test_client()
+        filtered=client.get("/api/catalog?year_from=2010&year_to=2010&runtime_min=120&box_office=1").get_json()
+        self.assertTrue(filtered["items"])
+        self.assertTrue(all(title["release_year"]==2010 and title["runtime_min"]>=120 for title in filtered["items"]))
+        self.assertEqual(client.get("/api/catalog?q=Inception").get_json()["items"][0]["title_id"],-4)
+        self.assertEqual(client.get("/api/catalog?runtime_min=150&runtime_max=120").status_code,400)
+        rankings=client.get("/api/box-office?scope=release&year=2016").get_json()
+        self.assertTrue(rankings)
+        self.assertEqual(rankings[0]["rank"],1)
+        self.assertTrue(all(row["currency"]=="USD" and row["region"]=="Worldwide" and
+                            "/releasegroup/" in row["source"] and row["release_year"]==2016 for row in rankings))
+
+    def test_login_throttling(self):
+        client=self.account_client()
+        form={"email":"absent@screenshelf.test","password":"Wrong-password"}
+        for _ in range(8):
+            self.assertEqual(self.auth_request(client,"login",form).status_code,401)
+        self.assertEqual(self.auth_request(client,"login",form).status_code,429)
 
 if __name__=="__main__":
     unittest.main()
