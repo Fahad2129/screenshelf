@@ -805,10 +805,13 @@ function renderDetail() {
         for(const currency of [...new Set(d.box_office.map(row=>row.currency))].sort()) {
             const rows=d.box_office.filter(row=>row.currency===currency)
                 .sort((a,b)=>Number(b.gross_amount)-Number(a.gross_amount));
-            overview.append(section("Reported box office · "+currency,rows.map(row=>[
-                row.region,Number(row.gross_amount).toLocaleString(undefined,{style:"currency",currency,currencyDisplay:"code"})+
-                    " · "+(row.as_of_date?"As of "+row.as_of_date:"Reporting date unavailable"),row.source
-            ])));
+            overview.append(section("Reported box office · "+currency,rows.map(row=>{
+                const date=new Date(row.as_of_date||row.retrieved_on)
+                    .toLocaleDateString(undefined,{dateStyle:"medium",timeZone:"UTC"});
+                const dateLabel=row.as_of_date?"As of "+date:"Retrieved "+date+" · Reporting date unavailable";
+                const gross=Number(row.gross_amount).toLocaleString(undefined,{style:"currency",currency,currencyDisplay:"code"});
+                return [row.region,gross+" · "+dateLabel,row.source];
+            })));
         }
     }
     if(d.episodes.length)overview.append(section("Episodes in the catalog",d.episodes.map(e=>[e.name,"S"+e.season_no+" · E"+e.episode_no])));

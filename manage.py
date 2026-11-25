@@ -42,4 +42,5 @@ with connect() as connection:
         connection.execute((root/"database/seed_catalog_600_more.sql").read_text(encoding="utf-8-sig"))
         connection.execute((root/"database/seed_catalog_1700.sql").read_text(encoding="utf-8-sig"))
         connection.execute((root/"database/seed_catalog_3000.sql").read_text(encoding="utf-8-sig"))
+        connection.execute((root/"database/seed_box_office_mojo.sql").read_text(encoding="utf-8-sig"))
         print("Schema, application views, and seed are ready.")
