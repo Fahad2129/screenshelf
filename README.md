@@ -17,6 +17,18 @@ PGHOST, PGPORT, PGUSER, and PGDATABASE override connection defaults. PGPASSWORD 
 
 ## Hosted deployment
 
+### Vercel Hobby and Neon
+
+Import the private GitHub repository into your personal Vercel Hobby workspace. Keep the Flask framework preset, the repository root, and `main` as the production branch. Use the build command in `vercel.json`.
+
+Set `DATABASE_URL` to your direct Neon PostgreSQL connection string, `SCREENSHELF_SECRET` to a random persistent signing secret, and `SCREENSHELF_SECURE_COOKIES` to `1` in Vercel's Production environment. The production build initializes or upgrades the database. It also copies Flask's static files into Vercel's public directory while preserving their URLs. Preview builds do not seed the production database. To use the full app in previews, configure a separate, initialized Neon branch and dedicated Preview secrets.
+
+Share the production `vercel.app` URL with your team. Pushes to `main` redeploy the production app.
+
+[Flask on Vercel](https://vercel.com/docs/frameworks/backend/flask) · [Neon Free](https://neon.com/pricing)
+
+### Render and Neon
+
 ScreenShelf can run on a free Render web service with a free Neon PostgreSQL database.
 
 Create a Neon Free project using PostgreSQL 17 and copy the direct connection string from its Connect dialog. In Render, create a Blueprint from the private GitHub repository, select `main`, and enter the Neon connection string when Render prompts for `DATABASE_URL`. Keep the connection string with its SSL parameters in Render only. The Blueprint provisions a Free web service and generates a persistent signing secret.
