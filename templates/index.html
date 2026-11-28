@@ -18,7 +18,8 @@
 <header class="topbar">
 <a href="/" class="brand" aria-label="ScreenShelf home"><span class="mark" aria-hidden="true">S</span> Screen<span>Shelf</span></a>
 <nav aria-label="Main navigation">
-<button data-view="catalog" class="nav-button" aria-pressed="true">Discover</button>
+<button data-view="home" class="nav-button" aria-pressed="true">Home</button>
+<button data-view="catalog" class="nav-button" aria-pressed="false">Discover</button>
 <button data-view="box-office" class="nav-button" aria-pressed="false">Box Office</button>
 <button data-view="watchlist" class="nav-button" aria-pressed="false">My watchlist <span id="watch-count"></span></button>
 <button data-view="reviews" class="nav-button" aria-pressed="false">My reviews</button>
@@ -35,7 +36,7 @@
 <h1 id="featured-title"></h1>
 <p class="hero-meta" id="featured-meta"></p>
 <p class="hero-description" id="featured-description" hidden></p>
-<div class="actions"><button id="featured-button" class="gold" disabled>View details <span aria-hidden="true">↗</span></button><a class="browse-link" href="#library">Browse catalog <span aria-hidden="true">↓</span></a></div>
+<div class="actions"><button id="featured-button" class="gold" disabled>View details <span aria-hidden="true">↗</span></button><button id="browse-catalog" class="browse-link" type="button">Browse catalog <span aria-hidden="true">↓</span></button></div>
 </div></div>
 <button type="button" class="hero-art" id="hero-art" disabled><span class="hero-cover"></span><span class="hero-cover"></span></button>
 </div>
@@ -44,7 +45,7 @@
 <button type="button" class="hero-motion text-button" id="hero-motion" hidden>Pause motion</button>
 </div>
 </section>
-<section id="library" tabindex="-1" aria-labelledby="library-heading">
+<section id="library" tabindex="-1" aria-labelledby="library-heading" hidden>
 <div class="section-heading"><h2 id="library-heading">Browse catalog</h2><span id="result-count" role="status">Loading…</span></div>
 <div class="toolbar" id="catalog-tools" data-catalog-view="catalog">
 <div class="filters" aria-label="Filter titles">

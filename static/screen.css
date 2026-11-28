@@ -321,7 +321,7 @@ body { line-height: 1.45; }
 .hero-cover img { transition: none; }
 .hero-cover > span { position: absolute; inset: 0; display: grid; place-items: center; padding: 8px; }
 .hero .actions { align-items: center; gap: 18px; margin-top: 22px; }
-.hero .browse-link { min-height: 44px; padding: 0 4px; color: #e2ded6; font-size: .87rem; }
+.hero .browse-link { min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: #e2ded6; font-size: .87rem; }
 .hero .browse-link:hover { color: var(--gold); }
 .gold,.outline { border-radius: 6px; }
 .section-heading { margin-bottom: 18px; align-items: baseline; }

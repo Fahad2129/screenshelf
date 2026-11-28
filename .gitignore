@@ -2,6 +2,7 @@
 __pycache__/
 .env
 *.log
+work_log.md
 .env.*
 .venv/
 output/

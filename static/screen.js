@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-const state = {user:null, csrf:"", titles:[], view:"catalog", filter:"all", active:null, detail:null, accountMode:"login", adminRows:[]};
+const state = {user:null, csrf:"", titles:[], view:"home", filter:"all", active:null, detail:null, accountMode:"login", adminRows:[]};
 const cards = new Map();
 let detailRequest;
 let toastTimer;
@@ -633,7 +633,7 @@ async function writeWatch(title,next,previous,allowUndo=true) {
     }
 }
 async function setView(view) {
-    if(!["catalog","box-office"].includes(view)&&!requireAccount(view==="reviews"?"Sign in to see your reviews.":"Sign in to see your watchlist.")) return;
+    if(!["home","catalog","box-office"].includes(view)&&!requireAccount(view==="reviews"?"Sign in to see your reviews.":"Sign in to see your watchlist.")) return;
     if(view===state.view) return;
     hideSuggestions();
     const request=++viewRequest;
@@ -654,7 +654,14 @@ async function setView(view) {
     for(const option of document.querySelectorAll("[data-watch-sort]")) option.hidden=view!=="watchlist";
     updateCategoryControls();
     for(const control of document.querySelectorAll("[data-view]")) control.setAttribute("aria-pressed",String(control.dataset.view===view));
-    $("hero").hidden=view!=="catalog"||!$("featured-title").textContent;
+    $("hero").hidden=view!=="home"||!$("featured-title").textContent;
+    $("library").hidden=view==="home";
+    if(view==="home") {
+        hideSuggestions();
+        skeleton($("view-loading"),false);
+        window.scrollTo({top:0,behavior:"instant"});
+        return;
+    }
     $("library-heading").textContent={catalog:"Browse catalog",watchlist:"Your watchlist",reviews:"Your reviews",admin:"Catalog workspace","box-office":"Box office"}[view];
     $("catalog-tools").hidden=!["catalog","watchlist"].includes(view);
     $("advanced-filters").hidden=true;
@@ -695,6 +702,10 @@ async function setView(view) {
     }
 }
 for(const control of document.querySelectorAll("[data-view]")) control.onclick=()=>setView(control.dataset.view);
+$("browse-catalog").onclick=async()=>{
+    await setView("catalog");
+    scrollToCatalog({focus:false});
+};
 
 async function loadContinueWatching(signal) {
     const rows=await api("continue-watching","GET",undefined,signal);
@@ -1614,7 +1625,7 @@ async function loadFeatured(catalogLoaded) {
         });
         return option;
     }));
-    $("hero").hidden=state.view!=="catalog";
+    $("hero").hidden=state.view!=="home";
     $("hero").removeAttribute("aria-busy");
     if(!$("hero").classList.contains("has-ambient-motion")) setupHeroMotion($("hero"));
     showFeature(picks[0]);

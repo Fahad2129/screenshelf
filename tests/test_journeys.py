@@ -114,6 +114,11 @@ class Journeys(unittest.TestCase):
 
     def test_explorer_and_advanced_filters(self):
         client=app.test_client()
+        landing=client.get("/").get_data(as_text=True)
+        self.assertIn('data-view="home"',landing)
+        self.assertIn('data-view="catalog"',landing)
+        self.assertIn('id="library"',landing)
+        self.assertIn('id="library" tabindex="-1" aria-labelledby="library-heading" hidden',landing)
         filtered=client.get("/api/catalog?year_from=2010&year_to=2010&runtime_min=120&box_office=1").get_json()
         self.assertTrue(filtered["items"])
         self.assertTrue(all(title["release_year"]==2010 and title["runtime_min"]>=120 for title in filtered["items"]))
