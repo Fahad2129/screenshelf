@@ -23,6 +23,32 @@ app.config.update(
 )
 DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_hex(32))
 AUTH_LIMIT_MESSAGE = "Too many attempts. Try again later."
+MEDIA_GENRES = {
+    "movies": (
+        "Action", "Adventure", "Animation", "Biography", "Comedy", "Crime", "Documentary",
+        "Drama", "Family", "Fantasy", "Food", "History", "Horror", "Legal", "Martial Arts",
+        "Medical", "Music", "Musical", "Mystery", "Noir", "Psychological", "Romance",
+        "Science Fiction", "Slice of Life", "Sport", "Supernatural", "Thriller", "Travel",
+        "War", "Western",
+    ),
+    "series": (
+        "Action", "Adventure", "Animation", "Biography", "Comedy", "Crime", "Documentary",
+        "Drama", "Family", "Fantasy", "Food", "History", "Horror", "Legal", "Martial Arts",
+        "Medical", "Music", "Musical", "Mystery", "Noir", "Psychological", "Romance",
+        "Science Fiction", "Slice of Life", "Soap Opera", "Sport", "Supernatural", "Thriller",
+        "Travel", "War", "Western",
+    ),
+    "anime": (
+        "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy", "Horror",
+        "Mahou Shoujo", "Martial Arts", "Mecha", "Music", "Mystery", "Psychological",
+        "Romance", "Science Fiction", "Slice of Life", "Sport", "Supernatural", "Thriller",
+    ),
+}
+ALL_GENRES = tuple(dict.fromkeys(name for category_genres in MEDIA_GENRES.values() for name in category_genres))
+GENRE_ALIASES = {
+    "Science Fiction": ("Science Fiction", "Sci-Fi", "Science-Fiction"),
+    "Sport": ("Sport", "Sports"),
+}
 
 def fail(message, status=400):
     return jsonify(error=message), status
@@ -185,6 +211,9 @@ def browse_catalog():
     page = max(1, min(10000, request.args.get("page", 1, type=int)))
     person_id = request.args.get("person", type=int)
     genre = request.args.get("genre") or None
+    available_genres = MEDIA_GENRES.get(category, ALL_GENRES)
+    if genre and genre not in available_genres:
+        return fail("That genre is not available for the selected media type.")
     filters = {key:request.args.get(key, type=int) for key in ("year_from","year_to","runtime_min","runtime_max")}
     if any(value is not None and not 1 <= value <= 9999 for value in filters.values()):
         return fail("Use a year or runtime between 1 and 9999.")
@@ -250,7 +279,7 @@ def browse_catalog():
                       SELECT FROM credit WHERE title_id=t.title_id AND person_id=%(person)s))
                   AND (%(genre)s::text IS NULL OR EXISTS (
                       SELECT FROM title_genre tg JOIN genre g USING (genre_id)
-                      WHERE tg.title_id=t.title_id AND g.genre_name=%(genre)s))
+                      WHERE tg.title_id=t.title_id AND g.genre_name=ANY(%(genre_names)s::text[])))
                   AND (%(empty)s OR t.name ILIKE %(pattern)s ESCAPE '!'
                     OR EXISTS (
                         SELECT FROM title_genre tg JOIN genre g USING (genre_id)
@@ -270,6 +299,7 @@ def browse_catalog():
                 FROM catalog WHERE catalog.title_id=p.title_id
             ) c
         """, {"user": user_id, "watchlist": watchlist_only, "person": person_id, "status": status, "genre": genre,
+              "genre_names": list(GENRE_ALIASES.get(genre, (genre,))) if genre else [],
               "empty": not term, "exact": exact, "pattern": pattern, "has_box": has_box,
               "offset": (page - 1) * 30, **filters}).fetchone()
         dashboard = connection.execute("""
@@ -280,13 +310,22 @@ def browse_catalog():
 
 @app.get("/api/genres")
 def genres():
-    with connect() as connection:
-        return jsonify(connection.execute("SELECT genre_name FROM genre ORDER BY genre_name").fetchall())
+    category = request.args.get("category", "all")
+    if category == "all":
+        names = ALL_GENRES
+    elif category in MEDIA_GENRES:
+        names = MEDIA_GENRES[category]
+    else:
+        return fail("Choose movies, series, anime, or all.")
+    return jsonify([{"genre_name": name} for name in names])
 
 @app.get("/api/box-office")
 def box_office_explorer():
     market = request.args.get("market", "Worldwide")
     scope = request.args.get("scope", "lifetime")
+    genre = request.args.get("genre") or None
+    if genre and genre not in MEDIA_GENRES["movies"]:
+        return fail("That genre is not available for movies.")
     sources = {"lifetime":"https://www.boxofficemojo.com/title/%",
                "release":"https://www.boxofficemojo.com/releasegroup/%"}
     if scope not in sources:
@@ -301,13 +340,14 @@ def box_office_explorer():
                   AND (%(year)s::int IS NULL OR t.release_year=%(year)s)
                   AND (%(genre)s::text IS NULL OR EXISTS (
                       SELECT FROM title_genre tg JOIN genre g USING (genre_id)
-                      WHERE tg.title_id=t.title_id AND g.genre_name=%(genre)s))
+                      WHERE tg.title_id=t.title_id AND g.genre_name=ANY(%(genre_names)s::text[])))
                 ORDER BY b.title_id,b.retrieved_on DESC,b.as_of_date DESC NULLS LAST,b.box_office_id DESC
             )
             SELECT *, rank() OVER (ORDER BY gross_amount DESC) AS rank
             FROM latest ORDER BY gross_amount DESC,name,title_id LIMIT 25
         """, {"market":market, "source":sources[scope], "year":request.args.get("year", type=int),
-              "genre":request.args.get("genre") or None}).fetchall()
+              "genre":genre,
+              "genre_names":list(GENRE_ALIASES.get(genre, (genre,))) if genre else []}).fetchall()
     return jsonify(rows)
 
 @app.get("/api/continue-watching")

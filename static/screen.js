@@ -206,10 +206,22 @@ function readCatalogLocation() {
     showAllTitles=params.get("mode")==="all";
     updateCategoryControls();
 }
+function locationView() {
+    const view=new URLSearchParams(location.search).get("view");
+    if(view==="discover"||view==="catalog") return "catalog";
+    return ["box-office","watchlist","reviews","admin"].includes(view)?view:"home";
+}
+function updateViewLocation(view) {
+    const url=new URL(location.href);
+    if(view==="home") url.searchParams.delete("view");
+    else url.searchParams.set("view",view==="catalog"?"discover":view);
+    if(url.href!==location.href) history.pushState(history.state,"",url.href);
+}
 function updateCatalogLocation(method) {
     if(state.view!=="catalog") return;
     const url=new URL(location.href);
     for(const key of catalogParameters) url.searchParams.delete(key);
+    url.searchParams.set("view","discover");
     const filters={
         category:state.filter==="all"?"":state.filter,
         genre:genreFilter,q:$("search").value.trim(),
@@ -221,10 +233,14 @@ function updateCatalogLocation(method) {
     if(url.href!==location.href) history[method](history.state,"",url.href);
 }
 window.addEventListener("popstate",()=>{
-    if(state.view!=="catalog") return;
     clearTimeout(searchTimer);
     readCatalogLocation();
-    requestCatalog();
+    const view=locationView();
+    if(view!==state.view) {
+        if(view==="catalog") browsingContexts.set("catalog",{filter:state.filter,catalogPage,personFilter,genreFilter,
+            watchStatus,facets,query:$("search").value,sort:$("sort").value,scroll:window.scrollY});
+        setView(view,{recordHistory:false});
+    } else if(view==="catalog") requestCatalog();
 });
 function updateCategoryControls() {
     for(const control of document.querySelectorAll("[data-filter]")) {
@@ -266,19 +282,37 @@ function renderFacets() {
     }));
     chips.hidden=!chips.children.length;
 }
-let genresRequest;
+const genreRequests=new Map();
+function genreOptions(category) {
+    if(!genreRequests.has(category)) {
+        genreRequests.set(category,api("genres?"+new URLSearchParams({category})).catch(error=>{
+            genreRequests.delete(category);
+            throw error;
+        }));
+    }
+    return genreRequests.get(category);
+}
+function updateGenreOptions(select,category) {
+    return genreOptions(category).then(genres=>{
+        if(select===$("catalog-genre")&&category!==state.filter) return;
+        const selected=select===$("catalog-genre")?genreFilter:select.value;
+        const names=genres.map(row=>row.genre_name);
+        const any=el("option","Any genre");
+        any.value="";
+        select.replaceChildren(any,...genres.map(row=>{
+            const option=el("option",row.genre_name);
+            option.value=row.genre_name;
+            return option;
+        }));
+        if(select===$("catalog-genre")&&selected&&!names.includes(selected)) genreFilter=null;
+        select.value=select===$("catalog-genre")?genreFilter||"":names.includes(selected)?selected:"";
+    });
+}
 function loadGenreOptions() {
-    genresRequest??=api("genres").then(genres=>{
-        for(const select of [$("catalog-genre"),$("box-genre")]) {
-            for(const row of genres) {
-                const option=el("option",row.genre_name);
-                option.value=row.genre_name;
-                select.append(option);
-            }
-        }
-        $("catalog-genre").value=genreFilter||"";
-    }).catch(error=>{genresRequest=null;throw error;});
-    return genresRequest;
+    return Promise.all([
+        updateGenreOptions($("catalog-genre"),state.filter),
+        updateGenreOptions($("box-genre"),"movies"),
+    ]);
 }
 $("filter-toggle").onclick=()=>{
     const form=$("advanced-filters");
@@ -632,9 +666,10 @@ async function writeWatch(title,next,previous,allowUndo=true) {
         console.warn("Watchlist saved, but the catalog refresh failed.",error);
     }
 }
-async function setView(view) {
+async function setView(view,{recordHistory=true}={}) {
     if(!["home","catalog","box-office"].includes(view)&&!requireAccount(view==="reviews"?"Sign in to see your reviews.":"Sign in to see your watchlist.")) return;
     if(view===state.view) return;
+    if(recordHistory) updateViewLocation(view);
     hideSuggestions();
     const request=++viewRequest;
     browsingContexts.set(state.view,{filter:state.filter,catalogPage,personFilter,genreFilter,watchStatus,facets,
@@ -808,6 +843,7 @@ for(const control of document.querySelectorAll("[data-filter]")) control.onclick
     genreFilter=null;
     state.filter=control.dataset.filter;
     updateCategoryControls();
+    if(!$("advanced-filters").hidden) loadGenreOptions().catch(error=>notify(error.message));
     catalogPage=1;
     requestCatalog("pushState");
 };
@@ -1636,7 +1672,10 @@ async function boot() {
     try {
         readCatalogLocation();
         await loadSession();
-        const catalogLoaded=refreshCatalog();
+        const view=locationView();
+        if(view==="catalog") browsingContexts.set("catalog",{filter:state.filter,catalogPage,personFilter,genreFilter,
+            watchStatus,facets,query:$("search").value,sort:$("sort").value,scroll:window.scrollY});
+        const catalogLoaded=view==="home"?refreshCatalog():setView(view,{recordHistory:false});
         await Promise.all([catalogLoaded,loadFeatured(catalogLoaded)]);
         const titleId=new URLSearchParams(location.search).get("title");
         if(titleId&&/^-?\d+$/.test(titleId)) {

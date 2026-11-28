@@ -8,6 +8,28 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from app import app
 from db import connect
 
+class GenreOptions(unittest.TestCase):
+    def test_genre_options_are_scoped_to_media_type(self):
+        client=app.test_client()
+        def names(category):
+            response=client.get("/api/genres?category="+category)
+            self.assertEqual(response.status_code,200)
+            return {row["genre_name"] for row in response.get_json()}
+
+        movies=names("movies")
+        series=names("series")
+        anime=names("anime")
+        self.assertIn("Biography",movies)
+        self.assertNotIn("Ecchi",movies)
+        self.assertIn("Soap Opera",series)
+        self.assertNotIn("Soap Opera",movies)
+        self.assertNotIn("Ecchi",series)
+        self.assertIn("Ecchi",anime)
+        self.assertNotIn("Animation",anime)
+        self.assertEqual(client.get("/api/genres?category=unknown").status_code,400)
+        self.assertEqual(client.get("/api/catalog?category=movies&genre=Ecchi").status_code,400)
+        self.assertEqual(client.get("/api/box-office?genre=Ecchi").status_code,400)
+
 class Journeys(unittest.TestCase):
     def account_client(self):
         client=app.test_client()
