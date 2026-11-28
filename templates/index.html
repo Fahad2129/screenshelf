@@ -45,8 +45,28 @@
 <button type="button" class="hero-motion text-button" id="hero-motion" hidden>Pause motion</button>
 </div>
 </section>
+<section id="home-curation" class="home-curation" aria-label="ScreenShelf selections">
+<div class="home-welcome">
+<div><p class="eyebrow">YOUR NEXT GREAT WATCH STARTS HERE</p><h2>Stories worth making time for.</h2><p>Explore memorable movies, series, and anime selected from the ScreenShelf catalog.</p></div>
+<button id="home-explore" class="gold" type="button">Explore the catalog <span aria-hidden="true">↗</span></button>
+</div>
+<div class="home-shelves">
+<section class="home-shelf" id="home-top-rated" aria-labelledby="home-top-rated-heading" aria-busy="true">
+<div class="home-shelf-heading"><div><p class="eyebrow">CATALOG SPOTLIGHT</p><h3 id="home-top-rated-heading">By audience rating</h3><p>Sorted by audience score where ratings are available.</p></div></div>
+<div class="home-card-grid"></div>
+</section>
+<section class="home-shelf" id="home-new-releases" aria-labelledby="home-new-releases-heading" aria-busy="true">
+<div class="home-shelf-heading"><div><p class="eyebrow">FRESH PICKS</p><h3 id="home-new-releases-heading">Newest titles</h3><p>Browse titles ordered by release year.</p></div></div>
+<div class="home-card-grid"></div>
+</section>
+<section class="home-shelf" id="home-anime-picks" aria-labelledby="home-anime-picks-heading" aria-busy="true">
+<div class="home-shelf-heading"><div><p class="eyebrow">ANIMATION SPOTLIGHT</p><h3 id="home-anime-picks-heading">Anime worth discovering</h3><p>Highly rated stories from the anime catalog.</p></div></div>
+<div class="home-card-grid"></div>
+</section>
+</div>
+</section>
 <section id="library" tabindex="-1" aria-labelledby="library-heading" hidden>
-<div class="section-heading"><h2 id="library-heading">Browse catalog</h2><span id="result-count" role="status">Loading…</span></div>
+<div class="section-heading"><div class="discover-intro"><p class="eyebrow" id="library-eyebrow">THE SCREEN SHELF</p><h2 id="library-heading">Browse catalog</h2><p id="discover-description">Search across movies, series, and anime. Filter down to exactly what you feel like watching.</p></div><span id="result-count" role="status">Loading…</span></div>
 <div class="toolbar" id="catalog-tools" data-catalog-view="catalog">
 <div class="filters" aria-label="Filter titles">
 <button data-filter="all" aria-pressed="true">All titles</button><button data-filter="movies" aria-pressed="false">Movies</button><button data-filter="series" aria-pressed="false">TV Series</button><button data-filter="anime" aria-pressed="false">Anime</button>

@@ -451,9 +451,10 @@ function scrollToCatalog({focus=true,wait=false}={}) {
     });
 }
 document.querySelectorAll('a[href="#library"]').forEach(link=>{
-    link.addEventListener("click",event=>{
+    link.addEventListener("click",async event=>{
         if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey) return;
         event.preventDefault();
+        await setView("catalog");
         if(location.hash!=="#library") history.pushState(history.state,"","#library");
         scrollToCatalog();
     });
@@ -690,14 +691,18 @@ async function setView(view,{recordHistory=true}={}) {
     updateCategoryControls();
     for(const control of document.querySelectorAll("[data-view]")) control.setAttribute("aria-pressed",String(control.dataset.view===view));
     $("hero").hidden=view!=="home"||!$("featured-title").textContent;
+    $("home-curation").hidden=view!=="home";
     $("library").hidden=view==="home";
     if(view==="home") {
         hideSuggestions();
         skeleton($("view-loading"),false);
         window.scrollTo({top:0,behavior:"instant"});
+        loadHomeShelves().catch(error=>notify(error.message));
         return;
     }
     $("library-heading").textContent={catalog:"Browse catalog",watchlist:"Your watchlist",reviews:"Your reviews",admin:"Catalog workspace","box-office":"Box office"}[view];
+    $("library-eyebrow").hidden=view!=="catalog";
+    $("discover-description").hidden=view!=="catalog";
     $("catalog-tools").hidden=!["catalog","watchlist"].includes(view);
     $("advanced-filters").hidden=true;
     $("filter-toggle").setAttribute("aria-expanded","false");
@@ -738,6 +743,10 @@ async function setView(view,{recordHistory=true}={}) {
 }
 for(const control of document.querySelectorAll("[data-view]")) control.onclick=()=>setView(control.dataset.view);
 $("browse-catalog").onclick=async()=>{
+    await setView("catalog");
+    scrollToCatalog({focus:false});
+};
+$("home-explore").onclick=async()=>{
     await setView("catalog");
     scrollToCatalog({focus:false});
 };
@@ -1575,7 +1584,56 @@ function setupHeroMotion(hero) {
     sync();
 }
 const featuredTitles=["Inception","The Last of Us","Attack on Titan"];
+const HOME_SHELVES=[
+    {id:"home-top-rated",category:"all",sort:"rating"},
+    {id:"home-new-releases",category:"all",sort:"new"},
+    {id:"home-anime-picks",category:"anime",sort:"rating"},
+];
+let homeShelvesRequest;
+let homeShelvesLoaded=false;
 let featuredSelection;
+function makeHomeCard(title) {
+    const card=el("article","","home-card");
+    const open=button("",()=>showDetails(title),"home-card-art");
+    open.setAttribute("aria-label","View details for "+title.name);
+    const poster=el("div","","poster");
+    artwork(poster,title);
+    open.append(poster);
+    const copy=el("div","","home-card-copy");
+    copy.append(el("p",type(title),"card-type"));
+    const heading=el("h4");
+    heading.append(button(title.name,()=>showDetails(title),"home-card-title"));
+    const facts=el("div","","home-card-facts");
+    facts.append(el("span",title.release_year||"",""),el("span",title.avg_rating?"★ "+Number(title.avg_rating).toFixed(1):"",""));
+    copy.append(heading,facts);
+    card.append(open,copy);
+    return card;
+}
+async function loadHomeShelves() {
+    if(homeShelvesLoaded) return;
+    if(homeShelvesRequest) return homeShelvesRequest;
+    homeShelvesRequest=Promise.allSettled(HOME_SHELVES.map(async shelf=>{
+        const section=$(shelf.id);
+        try {
+            const params=new URLSearchParams({category:shelf.category,sort:shelf.sort,page:"1"});
+            const result=await api("catalog?"+params);
+            const cards=result.items.slice(0,6);
+            section.querySelector(".home-card-grid").replaceChildren(...cards.map(makeHomeCard));
+            section.hidden=!cards.length;
+            section.setAttribute("aria-busy","false");
+            return cards.length;
+        } catch(error) {
+            section.hidden=true;
+            section.setAttribute("aria-busy","false");
+            throw error;
+        }
+    })).then(results=>{
+        homeShelvesLoaded=results.every(result=>result.status==="fulfilled");
+        const failed=results.find(result=>result.status==="rejected");
+        if(failed) throw failed.reason;
+    }).finally(()=>{homeShelvesRequest=null;});
+    return homeShelvesRequest;
+}
 function showFeature(title) {
     if(featuredSelection===title.title_id) return;
     featuredSelection=title.title_id;
@@ -1676,6 +1734,7 @@ async function boot() {
         if(view==="catalog") browsingContexts.set("catalog",{filter:state.filter,catalogPage,personFilter,genreFilter,
             watchStatus,facets,query:$("search").value,sort:$("sort").value,scroll:window.scrollY});
         const catalogLoaded=view==="home"?refreshCatalog():setView(view,{recordHistory:false});
+        if(view==="home") loadHomeShelves().catch(error=>notify(error.message));
         await Promise.all([catalogLoaded,loadFeatured(catalogLoaded)]);
         const titleId=new URLSearchParams(location.search).get("title");
         if(titleId&&/^-?\d+$/.test(titleId)) {
