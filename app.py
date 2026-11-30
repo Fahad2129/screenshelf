@@ -39,7 +39,7 @@ MEDIA_GENRES = {
         "Travel", "War", "Western",
     ),
     "anime": (
-        "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy", "Horror",
+        "Action", "Adventure", "Comedy", "Drama", "Fantasy", "Horror",
         "Mahou Shoujo", "Martial Arts", "Mecha", "Music", "Mystery", "Psychological",
         "Romance", "Science Fiction", "Slice of Life", "Sport", "Supernatural", "Thriller",
     ),

@@ -24,10 +24,11 @@ class GenreOptions(unittest.TestCase):
         self.assertIn("Soap Opera",series)
         self.assertNotIn("Soap Opera",movies)
         self.assertNotIn("Ecchi",series)
-        self.assertIn("Ecchi",anime)
+        self.assertNotIn("Ecchi",anime)
         self.assertNotIn("Animation",anime)
         self.assertEqual(client.get("/api/genres?category=unknown").status_code,400)
         self.assertEqual(client.get("/api/catalog?category=movies&genre=Ecchi").status_code,400)
+        self.assertEqual(client.get("/api/catalog?category=anime&genre=Ecchi").status_code,400)
         self.assertEqual(client.get("/api/box-office?genre=Ecchi").status_code,400)
 
 class Journeys(unittest.TestCase):
