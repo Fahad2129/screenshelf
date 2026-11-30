@@ -9,10 +9,9 @@ Follow the root README.md for reproducible setup, PostgreSQL configuration, and 
 - seed_popular_titles.sql adds 30 movies, 30 live-action series, and 30 anime titles, with sample episodes for selected series.
 - seed_enrichment.sql fills missing synopses and adds selected cast and voice credits.
 - seed_crew.sql adds selected directors, creators, writers, composers, and other production credits.
-- seed_catalog_600.sql adds 200 movies, 200 scripted TV series, and 200 anime titles with synopsis excerpts, runtimes, genres, and selected credits. TV series include up to three sample episodes. Sources include [The Movies Dataset](https://www.kaggle.com/datasets/rounakbanik/the-movies-dataset), [TVmaze](https://www.tvmaze.com/api), and [AniList](https://anilist.co/).
-- seed_catalog_600_more.sql adds another 200 movies, 200 scripted TV series, and 200 anime titles with genres, synopses, selected credits, and sample TV episodes from the same sources.
-- seed_catalog_1700.sql adds 567 movies, 567 scripted TV series, and 566 anime titles, with genres, synopsis excerpts, available runtimes and credits, and sample TV episodes.
-- seed_catalog_3000.sql adds 1,000 movies, 995 scripted TV series, and 1,000 anime titles with the same catalog metadata and sample TV episodes. The five series tagged Adult are excluded. The application upgrade removes those titles and the genre from existing databases.
+- The earlier seed_catalog scripts add films, scripted TV series, and anime with synopses, genres, available credits, and sample episodes. Sources include [The Movies Dataset](https://www.kaggle.com/datasets/rounakbanik/the-movies-dataset), [TVmaze](https://www.tvmaze.com/api), and [AniList](https://anilist.co/).
+- The catalog excludes titles tagged Adult, Hentai, or Ecchi. The application upgrade removes those titles and genre records from existing databases.
+- seed_catalog_10000.sql adds 2,061 movies and 2,060 scripted TV series. It includes 33 films from the [Box Office Mojo 2026 worldwide chart](https://www.boxofficemojo.com/year/world/2026/) and sample episodes for selected TV series. This seed and the additional-title seeds use separate title ID ranges.
 - seed_additional_movies.sql adds 35 movies not already represented in the prior seeds.
 - seed_additional_series.sql adds 39 live-action series not already represented in the prior seeds, with a pilot episode for each.
 - seed_additional_anime.sql adds 17 anime series not already represented in the prior seeds, with a pilot episode for each.

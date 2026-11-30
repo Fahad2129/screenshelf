@@ -1,11 +1,11 @@
 BEGIN;
--- Remove titles tagged Adult from installations seeded before the catalog exclusion.
+-- Remove excluded titles from installations seeded before the catalog cleanup.
 DELETE FROM screenshelf.title AS t
 USING screenshelf.title_genre AS tg, screenshelf.genre AS g
 WHERE t.title_id = tg.title_id
   AND tg.genre_id = g.genre_id
-  AND lower(btrim(g.genre_name)) = 'adult';
-DELETE FROM screenshelf.genre WHERE lower(btrim(genre_name)) = 'adult';
+  AND lower(btrim(g.genre_name)) IN ('adult', 'hentai', 'ecchi');
+DELETE FROM screenshelf.genre WHERE lower(btrim(genre_name)) IN ('adult', 'hentai', 'ecchi');
 
 CREATE TABLE IF NOT EXISTS screenshelf.auth_throttle (
     bucket text PRIMARY KEY,
