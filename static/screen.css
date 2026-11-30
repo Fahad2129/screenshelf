@@ -422,6 +422,15 @@ dialog[data-closing]::backdrop { opacity: 0; transition-duration: .16s; }
 .compact-dialog { box-shadow: 0 22px 90px #0009; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #detail-rating { margin-block: 8px 12px; }
+.external-ratings { margin: -4px 0 12px; padding: 0; display: grid; gap: 4px; list-style: none; font-size: .85rem; }
+.external-ratings a { color: var(--gold); text-underline-offset: 3px; }
+.recommendation-grid { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 18px; margin-top: 20px; }
+.recommendation-grid > .muted { grid-column: 1 / -1; }
+@media (max-width: 1150px) { .recommendation-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+@media (max-width: 795px) { .recommendation-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (max-width: 550px) { .recommendation-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; } }
+.recommendation-reasons { display: grid; gap: 6px; padding: 10px 0 0; margin: 8px 0 0; border-top: 1px solid var(--line); list-style: none; color: var(--muted); font-size: .78rem; }
+.recommendation-reasons a { color: var(--gold); text-underline-offset: 3px; }
 #detail-share-url { width: 100%; margin-top: 8px; }
 .related-section { padding-top: 12px; border-top: 1px solid var(--line); }
 .related-section h3 { margin: 8px 0 14px; }

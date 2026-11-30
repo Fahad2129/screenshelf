@@ -23,6 +23,7 @@
 <nav aria-label="Main navigation">
 <button data-view="home" class="nav-button" aria-pressed="true">Home</button>
 <button data-view="catalog" class="nav-button" aria-pressed="false">Discover</button>
+<button data-view="recommendations" class="nav-button" aria-pressed="false">Recommendations</button>
 <button data-view="box-office" class="nav-button" aria-pressed="false">Box Office</button>
 <button data-view="watchlist" class="nav-button" aria-pressed="false">My watchlist <span id="watch-count"></span></button>
 <button data-view="reviews" class="nav-button" aria-pressed="false">My reviews</button>
@@ -55,7 +56,7 @@
 </div>
 <div class="home-shelves">
 <section class="home-shelf" id="home-top-rated" aria-labelledby="home-top-rated-heading" aria-busy="true">
-<div class="home-shelf-heading"><div><p class="eyebrow">CATALOG SPOTLIGHT</p><h3 id="home-top-rated-heading">By audience rating</h3><p>Sorted by audience score where ratings are available.</p></div></div>
+<div class="home-shelf-heading"><div><p class="eyebrow">CATALOG SPOTLIGHT</p><h3 id="home-top-rated-heading">Top rated on ScreenShelf</h3><p>Ranked by reviews from ScreenShelf members.</p></div></div>
 <div class="home-card-grid"></div>
 </section>
 <section class="home-shelf" id="home-new-releases" aria-labelledby="home-new-releases-heading" aria-busy="true">
@@ -91,6 +92,15 @@
 <div id="filter-chips" class="actions" aria-label="Active filters" hidden></div>
 <div id="watch-summary" class="actions" hidden aria-label="Watchlist counts by status"></div>
 <section id="continue-watching" class="continue-shelf" aria-labelledby="continue-heading" hidden><h3 id="continue-heading">Continue watching</h3><div id="continue-items" class="continue-grid"></div></section>
+<section id="recommendations-view" hidden aria-label="Recommendations">
+<p class="muted">Picks use audience ratings, genres you’ve enjoyed, and reported worldwide box office where available.</p>
+<form id="recommendation-filters" class="facet-form">
+<label>Media type<select name="category"><option value="all">Any type</option><option value="movies">Movies</option><option value="series">TV series</option><option value="anime">Anime</option></select></label>
+<label>Genre<select name="genre"><option value="">Any genre</option></select></label>
+<button class="gold" type="submit">Show picks</button>
+</form>
+<div class="recommendation-grid" id="recommendation-results"></div>
+</section>
 <section id="box-office-view" hidden aria-label="Box office rankings">
 <form id="box-office-filters" class="facet-form">
 <label>Market<select name="market"><option>Worldwide</option><option>US and Canada</option><option>International (outside US and Canada)</option></select></label>
@@ -121,7 +131,7 @@
 <div class="detail-header">
 <div id="detail-poster" class="poster detail-poster"></div>
 <div class="detail-copy">
-<div class="detail-intro"><p id="detail-meta" class="eyebrow"></p><h2 id="detail-heading"></h2><p id="detail-rating"></p></div>
+<div class="detail-intro"><p id="detail-meta" class="eyebrow"></p><h2 id="detail-heading"></h2><p id="detail-rating"></p><ul id="detail-external-ratings" class="external-ratings" aria-label="External audience ratings" hidden></ul></div>
 <div class="detail-body"><div class="detail-actions"><button id="detail-save" class="gold">Add to watchlist</button><button id="detail-compare" class="outline" type="button" hidden>Add to comparison</button><button id="detail-share" class="outline" type="button">Copy link</button></div><p id="detail-synopsis"></p><input id="detail-share-url" type="url" aria-label="Title link" readonly hidden><a id="poster-source" class="source-link" target="_blank" rel="noopener noreferrer">Poster source ↗</a></div>
 </div>
 </div>

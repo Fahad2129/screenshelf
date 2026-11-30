@@ -1,4 +1,22 @@
 BEGIN;
+CREATE TABLE IF NOT EXISTS screenshelf.external_rating (
+    title_id bigint REFERENCES screenshelf.title ON DELETE CASCADE,
+    provider text CHECK (btrim(provider) <> ''),
+    score numeric(4,2) NOT NULL CHECK (score BETWEEN 0 AND 10),
+    vote_count integer CHECK (vote_count > 0),
+    source_url text NOT NULL CHECK (source_url LIKE 'https://%'),
+    retrieved_on date NOT NULL,
+    PRIMARY KEY (title_id, provider),
+    UNIQUE (provider, source_url)
+);
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'screenshelf_runtime') THEN
+        GRANT SELECT ON screenshelf.external_rating TO screenshelf_runtime;
+    END IF;
+END;
+$$;
+
 -- Remove excluded titles from installations seeded before the catalog cleanup.
 DELETE FROM screenshelf.title AS t
 USING screenshelf.title_genre AS tg, screenshelf.genre AS g

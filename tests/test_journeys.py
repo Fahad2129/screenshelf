@@ -85,7 +85,14 @@ class Journeys(unittest.TestCase):
         self.assertEqual(send("reviews/-2","PATCH",{"rating":11}).status_code,400)
         self.assertEqual(send("reviews/-2","PATCH",{"rating":7,"comment":"Updated"}).status_code,200)
         self.assertEqual(send("reviews").get_json()[0]["rating"],7)
-        self.assertIn({"rating":7,"total":1},send("titles/-2").get_json()["ratings"])
+        detail=send("titles/-2").get_json()
+        self.assertIn({"rating":7,"total":1},detail["ratings"])
+        self.assertEqual(float(detail["title"]["avg_rating"]),7)
+        self.assertIn("TVmaze",[row["provider"] for row in detail["external_ratings"]])
+        picks=send("recommendations?category=series").get_json()["items"]
+        self.assertTrue(picks)
+        self.assertNotIn(-2,[item["title_id"] for item in picks])
+        self.assertTrue(any(item["liked_genres"] for item in picks))
         with connect() as connection:
             rating=connection.execute("SELECT avg_rating FROM title WHERE title_id=-2").fetchone()["avg_rating"]
             expected=connection.execute("SELECT avg(rating) value FROM review WHERE title_id=-2").fetchone()["value"]

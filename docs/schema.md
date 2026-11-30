@@ -17,6 +17,7 @@ erDiagram
     TITLE ||--o{ CREDIT : has
     PERSON ||--o{ CREDIT : receives
     TITLE ||--o{ BOX_OFFICE : earns
+    TITLE ||--o{ EXTERNAL_RATING : has
     USERS {
         bigint user_id PK
         text username UK
@@ -111,6 +112,14 @@ erDiagram
         integer attempts
         timestamptz expires_at
     }
+    EXTERNAL_RATING {
+        bigint title_id PK, FK
+        text provider PK
+        numeric score
+        integer vote_count
+        text source_url
+        date retrieved_on
+    }
 ```
 
 ## Participation and cardinality
@@ -141,6 +150,7 @@ PK identifies the primary key. FK identifies foreign keys. Nullable fields are m
 | BOX_OFFICE | box_office_id PK, title_id FK, required_format generated, region, gross_amount, currency, as_of_date?, retrieved_on, source |
 | ADMIN_AUDIT | audit_id PK, actor_id, resource, record_key, action, changed_fields, occurred_at |
 | AUTH_THROTTLE | bucket PK, attempts, expires_at |
+| EXTERNAL_RATING | (title_id FK, provider) composite PK, score, vote_count?, source_url, retrieved_on |
 
 Additional unique keys are lower(username), lower(email), genre_name, TITLE(title_id, format), EPISODE(title_id, episode_id), EPISODE(title_id, season_no, episode_no), REVIEW(user_id, title_id), WATCHLIST_ENTRY(user_id, title_id), CREDIT(title_id, person_id, role_type, character_name), and BOX_OFFICE(title_id, region, currency, as_of_date, source). The last two treat NULLs as equal for duplicate detection.
 
@@ -148,4 +158,4 @@ The generated eligibility columns and aggregate cache are explained in report.md
 
 ## Instructor clarification
 
-There are eight main entities, two associative tables, and two operational tables, for twelve physical tables. CREDIT is an associative entity carrying role and character attributes. The audit retains actor IDs even when an account is deleted. AUTH_THROTTLE uses keyed hashes for short-lived request counters. Confirm whether the course's 6–8 limit includes associative entities or operational tables.
+There are eight main entities, two associative tables, two operational tables, and one table for external rating snapshots, for thirteen physical tables. CREDIT is an associative entity carrying role and character attributes. The audit retains actor IDs even when an account is deleted. AUTH_THROTTLE uses keyed hashes for short-lived request counters. Confirm how supplemental, associative, and operational tables count toward the course's 6–8 entity limit.

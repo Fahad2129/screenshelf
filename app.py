@@ -377,6 +377,75 @@ def continue_watching():
         """, (g.user["user_id"],)).fetchall()
     return jsonify(rows)
 
+@app.get("/api/recommendations")
+def recommendations():
+    category = request.args.get("category", "all")
+    categories = {"all": "TRUE", "movies": "t.format='Movie' AND NOT t.is_anime",
+                  "series": "t.format='Series' AND NOT t.is_anime", "anime": "t.is_anime"}
+    if category not in categories:
+        return fail("Choose movies, TV series, anime, or all.")
+    genre = request.args.get("genre") or None
+    if genre and genre not in MEDIA_GENRES.get(category, ALL_GENRES):
+        return fail("That genre is not available for this media type.")
+    user_id = g.user["user_id"] if g.user else None
+    with connect() as connection:
+        rows = connection.execute(f"""
+            WITH liked AS (
+                SELECT title_id FROM review WHERE user_id=%(user)s AND rating >= 7
+                UNION
+                SELECT w.title_id FROM watchlist_entry w
+                WHERE w.user_id=%(user)s AND w.status='Completed'
+                  AND NOT EXISTS (SELECT FROM review r WHERE r.user_id=w.user_id
+                                  AND r.title_id=w.title_id AND r.rating < 7)
+            ), preferred AS (
+                SELECT tg.genre_id, count(*) AS liked_titles
+                FROM title_genre tg JOIN liked USING (title_id) GROUP BY tg.genre_id
+            ), genre_matches AS (
+                SELECT tg.title_id, max(p.liked_titles) AS affinity,
+                       array_agg(g.genre_name ORDER BY p.liked_titles DESC, g.genre_name) AS liked_genres
+                FROM title_genre tg JOIN preferred p USING (genre_id) JOIN genre g USING (genre_id)
+                GROUP BY tg.title_id
+            ), outside_scores AS (
+                SELECT title_id, avg(score) AS score,
+                       json_agg(json_build_object('provider',provider,'score',score,'source_url',source_url)
+                                ORDER BY provider) AS sources
+                FROM external_rating GROUP BY title_id
+            ), grosses AS (
+                SELECT DISTINCT ON (title_id) title_id, gross_amount, source, retrieved_on
+                FROM box_office
+                WHERE region='Worldwide' AND currency='USD' AND gross_amount>0
+                  AND source LIKE 'https://www.boxofficemojo.com/title/%%'
+                ORDER BY title_id, retrieved_on DESC, as_of_date DESC NULLS LAST, box_office_id DESC
+            ), ranked AS (
+                SELECT t.title_id, t.name, t.avg_rating, m.liked_genres,
+                       COALESCE(s.sources,'[]') AS external_ratings,
+                       b.gross_amount, b.source AS gross_source, b.retrieved_on AS gross_retrieved_on,
+                       0.60 * COALESCE((t.avg_rating+s.score)/2, t.avg_rating, s.score, 5) / 10
+                       + 0.30 * LEAST(COALESCE(m.affinity,0),3) / 3.0
+                       + 0.10 * LEAST(ln(1+COALESCE(b.gross_amount,0))/ln(10000000001.0),1) AS score
+                FROM title t
+                LEFT JOIN genre_matches m USING (title_id)
+                LEFT JOIN outside_scores s USING (title_id)
+                LEFT JOIN grosses b USING (title_id)
+                WHERE ({categories[category]})
+                  AND t.status <> 'Upcoming'
+                  AND (t.avg_rating IS NOT NULL OR s.score IS NOT NULL OR b.gross_amount IS NOT NULL
+                       OR m.affinity IS NOT NULL OR %(genre)s::text IS NOT NULL)
+                  AND (%(genre)s::text IS NULL OR EXISTS (
+                      SELECT FROM title_genre tg JOIN genre g USING (genre_id)
+                      WHERE tg.title_id=t.title_id AND g.genre_name=ANY(%(genres)s::text[])))
+                  AND NOT EXISTS (SELECT FROM watchlist_entry w WHERE w.user_id=%(user)s AND w.title_id=t.title_id)
+                  AND NOT EXISTS (SELECT FROM review r WHERE r.user_id=%(user)s AND r.title_id=t.title_id)
+                ORDER BY score DESC, t.name, t.title_id LIMIT 24
+            )
+            SELECT c.*, ranked.liked_genres, ranked.external_ratings, ranked.gross_amount,
+                   ranked.gross_source, ranked.gross_retrieved_on
+            FROM ranked JOIN catalog c USING (title_id)
+            ORDER BY ranked.score DESC, ranked.name, ranked.title_id
+        """, {"user":user_id,"genre":genre,
+              "genres":list(GENRE_ALIASES.get(genre, (genre,))) if genre else []}).fetchall()
+    return jsonify(items=rows)
+
 @app.get("/api/titles/<int(signed=True):title_id>")
 def detail(title_id):
     with connect() as connection:
@@ -394,7 +463,12 @@ def detail(title_id):
         reviews = connection.execute("SELECT * FROM review_history WHERE title_id=%s ORDER BY created_at DESC",(title_id,)).fetchall()
         ratings = connection.execute("SELECT rating,count(*) AS total FROM review WHERE title_id=%s GROUP BY rating ORDER BY rating",
                                      (title_id,)).fetchall()
-    return jsonify(title=title,episodes=episodes,credits=credits,box_office=box,reviews=reviews,ratings=ratings)
+        external_ratings = connection.execute("""
+            SELECT provider, score, vote_count, source_url, retrieved_on
+            FROM external_rating WHERE title_id=%s ORDER BY provider
+        """, (title_id,)).fetchall()
+    return jsonify(title=title,episodes=episodes,credits=credits,box_office=box,reviews=reviews,
+                   ratings=ratings,external_ratings=external_ratings)
 
 @app.get("/api/reviews")
 @member

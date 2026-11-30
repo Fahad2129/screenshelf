@@ -42,6 +42,8 @@ The share action copies a URL containing the title's primary key. The applicatio
 - A two-film comparison reads each film's detail endpoint. The UI aligns box-office figures only when market, currency, gross type, and recorded dates match.
 - Continue watching reads the signed-in user's Watching entries. A lateral query finds the next available episode by season and episode number. Catalog episode counts describe available metadata.
 - The Reviews tab groups review rows by rating in PostgreSQL and displays the distribution alongside the existing title average.
+- Title details fetch sourced audience scores with `SELECT provider, score, vote_count, source_url, retrieved_on FROM external_rating WHERE title_id=%s ORDER BY provider`. The review trigger calculates the ScreenShelf average from local review rows. External scores never enter that average.
+- Recommendations weigh the available audience scores at 60%, genre matches at up to 30%, and reported worldwide lifetime grosses at up to 10%. The query uses genres from titles the member rated 7 or higher or marked Completed without a lower review. It skips titles already reviewed or in the member’s watchlist. It takes the latest comparable worldwide USD lifetime report per film and applies a log scale. The page displays the evidence for each pick.
 - Change history reads the latest 100 rows of admin_audit. Admin mutations identify their actor with a transaction-local setting. Triggers insert the resource, record key, operation, and changed field names in the same transaction. Field values stay out of the audit log.
 
 ## Account — Create, Read, Update

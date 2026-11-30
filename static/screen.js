@@ -209,7 +209,7 @@ function readCatalogLocation() {
 function locationView() {
     const view=new URLSearchParams(location.search).get("view");
     if(view==="discover"||view==="catalog") return "catalog";
-    return ["box-office","watchlist","reviews","admin"].includes(view)?view:"home";
+    return ["recommendations","box-office","watchlist","reviews","admin"].includes(view)?view:"home";
 }
 function updateViewLocation(view) {
     const url=new URL(location.href);
@@ -668,7 +668,7 @@ async function writeWatch(title,next,previous,allowUndo=true) {
     }
 }
 async function setView(view,{recordHistory=true}={}) {
-    if(!["home","catalog","box-office"].includes(view)&&!requireAccount(view==="reviews"?"Sign in to see your reviews.":"Sign in to see your watchlist.")) return;
+    if(!["home","catalog","recommendations","box-office"].includes(view)&&!requireAccount(view==="reviews"?"Sign in to see your reviews.":"Sign in to see your watchlist.")) return;
     if(view===state.view) return;
     if(recordHistory) updateViewLocation(view);
     hideSuggestions();
@@ -700,7 +700,7 @@ async function setView(view,{recordHistory=true}={}) {
         loadHomeShelves().catch(error=>notify(error.message));
         return;
     }
-    $("library-heading").textContent={catalog:"Browse catalog",watchlist:"Your watchlist",reviews:"Your reviews",admin:"Catalog workspace","box-office":"Box office"}[view];
+    $("library-heading").textContent={catalog:"Browse catalog",recommendations:"Recommendations",watchlist:"Your watchlist",reviews:"Your reviews",admin:"Catalog workspace","box-office":"Box office"}[view];
     $("library-eyebrow").hidden=view!=="catalog";
     $("discover-description").hidden=view!=="catalog";
     $("catalog-tools").hidden=!["catalog","watchlist"].includes(view);
@@ -713,6 +713,7 @@ async function setView(view,{recordHistory=true}={}) {
     $("continue-watching").hidden=true;
     $("filter-chips").hidden=true;
     $("box-office-view").hidden=view!=="box-office";
+    $("recommendations-view").hidden=view!=="recommendations";
     $("active-genre").hidden=true;
     $("review-history").hidden=view!=="reviews";
     $("admin-workspace").hidden=view!=="admin";
@@ -726,6 +727,7 @@ async function setView(view,{recordHistory=true}={}) {
     try {
         if(view==="reviews") await showHistory();
         else if(view==="admin") await loadAdmin();
+        else if(view==="recommendations") await loadRecommendations();
         else if(view==="box-office") {
             loadGenreOptions().catch(error=>notify(error.message));
             await loadBoxOffice();
@@ -804,6 +806,66 @@ async function loadContinueWatching(signal) {
 }
 
 const usd=new Intl.NumberFormat(undefined,{style:"currency",currency:"USD",maximumFractionDigits:0});
+const recommendationForm=$("recommendation-filters");
+let recommendationRequest;
+async function loadRecommendationGenres(signal) {
+    const {category,genre}=recommendationForm.elements;
+    const selected=genre.value;
+    const rows=await api("genres?"+new URLSearchParams({category:category.value}),"GET",undefined,signal);
+    if(signal.aborted) return;
+    genre.replaceChildren(new Option("Any genre",""),...rows.map(row=>new Option(row.genre_name,row.genre_name)));
+    genre.value=rows.some(row=>row.genre_name===selected)?selected:"";
+}
+async function loadRecommendations() {
+    recommendationRequest?.abort();
+    const controller=new AbortController();
+    recommendationRequest=controller;
+    const results=$("recommendation-results");
+    results.setAttribute("aria-busy","true");
+    $("result-count").textContent="Finding picks…";
+    try {
+        await loadRecommendationGenres(controller.signal);
+        if(controller.signal.aborted) return;
+        const params=new URLSearchParams(new FormData(recommendationForm));
+        const {items}=await api("recommendations?"+params,"GET",undefined,controller.signal);
+        if(controller.signal.aborted||state.view!=="recommendations") return;
+        results.replaceChildren(...items.map(title=>{
+            const card=makeHomeCard(title);
+            const reasons=el("ul","","recommendation-reasons");
+            if(title.liked_genres?.length) reasons.append(el("li","From your viewing or reviews · "+title.liked_genres.slice(0,3).join(", ")));
+            if(params.get("genre")) reasons.append(el("li","Matches your "+params.get("genre")+" filter"));
+            if(title.avg_rating) reasons.append(el("li","ScreenShelf · "+Number(title.avg_rating).toFixed(1)+" / 10"));
+            for(const row of title.external_ratings) {
+                const item=el("li");
+                const source=el("a",row.provider);
+                source.href=row.source_url;
+                item.append(source,document.createTextNode(" · "+Number(row.score).toFixed(1)+" / 10"));
+                reasons.append(item);
+            }
+            if(title.gross_amount) {
+                const item=el("li");
+                const source=el("a","Worldwide box office · "+usd.format(title.gross_amount));
+                source.href=title.gross_source;
+                item.append(source);
+                reasons.append(item);
+            }
+            card.querySelector(".home-card-copy").append(reasons);
+            return card;
+        }));
+        $("result-count").textContent=items.length?items.length+" picks":"No picks";
+        if(!items.length) results.append(el("p","Try another genre or rate a title to get more picks.","muted"));
+        animate(results,fadeIn,{duration:190});
+    } catch(error) {
+        if(error.name!=="AbortError"&&!controller.signal.aborted&&state.view==="recommendations") {
+            $("result-count").textContent="Unavailable";
+            notify(error.message);
+        }
+    } finally {
+        if(recommendationRequest===controller) results.removeAttribute("aria-busy");
+    }
+}
+recommendationForm.onsubmit=event=>{event.preventDefault();loadRecommendations();};
+recommendationForm.elements.category.onchange=()=>loadRecommendations();
 let boxRequest;
 async function loadBoxOffice() {
     boxRequest?.abort();
@@ -991,6 +1053,7 @@ $("account-form").onsubmit=async event=>{
             }
         }
         await refreshCatalog();
+        if(state.view==="recommendations") await loadRecommendations();
         if(state.active) renderDetail();
         notify(state.accountMode==="profile"?"Profile updated.":"Welcome, "+state.user.username+".");
     } catch(error) {
@@ -1014,7 +1077,8 @@ async function showDetails(title,prefetched) {
     $("detail-heading").textContent=title.name;
     const runtime=title.runtime_min ? (title.format==="Movie" ? title.runtime_min+" min" : title.runtime_min+" min per episode") : "";
     $("detail-meta").textContent=[type(title),title.release_year,runtime,title.age_rating].filter(Boolean).join(" · ");
-    $("detail-rating").textContent=rating(title);
+    $("detail-rating").textContent=title.avg_rating?"ScreenShelf · "+rating(title):"No ScreenShelf ratings yet";
+    $("detail-external-ratings").hidden=true;
     $("detail-synopsis").textContent=title.synopsis||"";
     artwork($("detail-poster"),title,true);
     const source=window.screenShelfArtwork[title.title_id]||window.screenShelfArtwork[title.name];
@@ -1269,7 +1333,19 @@ function renderDetail() {
     if(!state.active||!state.detail)return;
     const t=state.active,d=state.detail;
     const reviews=t.review_count+" "+(Number(t.review_count)===1?"review":"reviews");
-    $("detail-rating").textContent=rating(t)+" · "+reviews;
+    $("detail-rating").textContent=t.avg_rating?"ScreenShelf · "+rating(t)+" · "+reviews:"No ScreenShelf ratings yet";
+    const external=$("detail-external-ratings");
+    external.replaceChildren(...(d.external_ratings||[]).map(row=>{
+        const item=el("li");
+        const source=el("a",row.provider);
+        source.href=row.source_url;
+        source.target="_blank";
+        source.rel="noopener noreferrer";
+        const votes=row.vote_count?" · "+Number(row.vote_count).toLocaleString()+" votes":"";
+        item.append(source,document.createTextNode(" · "+Number(row.score).toFixed(1)+" / 10"+votes));
+        return item;
+    }));
+    external.hidden=!external.children.length;
     $("detail-save").disabled=false;
     $("detail-save").textContent=t.watch_status?"Manage progress":"＋ Add to watchlist";
     const overview=$("detail-overview");overview.replaceChildren();

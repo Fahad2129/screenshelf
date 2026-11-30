@@ -43,7 +43,7 @@ A Completed status records the member's choice. Episode counts in the seed are p
 
 ## 3. Data model and entity count
 
-The physical database has twelve tables. Eight main entities are USERS, TITLE, EPISODE, GENRE, PERSON, REVIEW, WATCHLIST_ENTRY, and BOX_OFFICE. CREDIT is an associative entity with attributes. TITLE_GENRE is a junction table. ADMIN_AUDIT records administrative changes, and AUTH_THROTTLE stores short-lived authentication request counts.
+The physical database has thirteen tables. Eight main entities are USERS, TITLE, EPISODE, GENRE, PERSON, REVIEW, WATCHLIST_ENTRY, and BOX_OFFICE. CREDIT is an associative entity with attributes. TITLE_GENRE is a junction table. ADMIN_AUDIT records administrative changes, and AUTH_THROTTLE stores short-lived authentication request counts. EXTERNAL_RATING stores one sourced score per title and provider with its retrieval date. ScreenShelf's review average is calculated from its members' reviews.
 
 The course requirement says 6–8 entities. Counting eight main entities satisfies one interpretation, while counting CREDIT as an entity gives nine, matching the original draft. This interpretation requires instructor confirmation. The implementation preserves the documented credits and genre requirements and explicitly records this open issue.
 
