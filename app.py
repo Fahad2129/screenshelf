@@ -1,10 +1,12 @@
 """ScreenShelf local application. Run python app.py or python manage.py --help."""
 import getpass
+import json
 import os
 import re
 import secrets
 from datetime import timedelta
-from functools import wraps
+from functools import cache, wraps
+from pathlib import Path
 from urllib.parse import urlparse
 
 from flask import Flask, jsonify, render_template, request, session, g
@@ -75,6 +77,8 @@ def integer(value):
 @app.before_request
 def protect():
     if not request.path.startswith("/api/"):
+        return
+    if request.endpoint == "home_catalog":
         return
     session.setdefault("csrf", secrets.token_hex(24))
     g.user = None
@@ -194,6 +198,56 @@ def titles():
     with connect() as connection:
         return jsonify(catalog(connection, g.user["user_id"] if g.user else None))
 
+@cache
+def artwork_index():
+    path = Path(__file__).resolve().parent / "database" / "catalog_artwork.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+def add_artwork(rows):
+    index = artwork_index()
+    for row in rows:
+        asset = index.get(str(row["title_id"])) or index.get(row["name"])
+        if asset:
+            row["artwork"] = asset
+    return rows
+
+@app.get("/api/home")
+def home_catalog():
+    with connect() as connection:
+        rows = connection.execute("""
+            WITH featured AS (
+                SELECT DISTINCT ON (t.name) t.title_id, array_position(%(names)s,t.name) AS position
+                FROM title t WHERE t.name=ANY(%(names)s)
+                ORDER BY t.name,t.title_id
+            ), rated AS (
+                SELECT title_id, row_number() OVER (ORDER BY avg_rating DESC NULLS LAST,name,title_id) AS position
+                FROM title ORDER BY avg_rating DESC NULLS LAST,name,title_id LIMIT 6
+            ), latest AS (
+                SELECT title_id, row_number() OVER (ORDER BY release_year DESC NULLS LAST,name,title_id) AS position
+                FROM title ORDER BY release_year DESC NULLS LAST,name,title_id LIMIT 6
+            ), anime AS (
+                SELECT title_id, row_number() OVER (ORDER BY avg_rating DESC NULLS LAST,name,title_id) AS position
+                FROM title WHERE is_anime ORDER BY avg_rating DESC NULLS LAST,name,title_id LIMIT 6
+            ), picks AS (
+                SELECT 'featured' AS shelf, * FROM featured
+                UNION ALL SELECT 'rated', * FROM rated
+                UNION ALL SELECT 'latest', * FROM latest
+                UNION ALL SELECT 'anime', * FROM anime
+            )
+            SELECT picks.shelf,t.title_id,t.name,t.format,t.is_anime,t.release_year,t.avg_rating,
+                   c.synopsis,c.genres
+            FROM picks JOIN title t USING (title_id)
+            LEFT JOIN catalog c ON c.title_id=t.title_id AND picks.shelf='featured'
+            ORDER BY picks.shelf,picks.position
+        """, {"names":["Inception","The Last of Us","Attack on Titan"]}).fetchall()
+    shelves = {key:[] for key in ("featured","rated","latest","anime")}
+    for row in add_artwork(rows):
+        shelves[row.pop("shelf")].append(row)
+    response = jsonify(shelves)
+    response.headers["Cache-Control"] = "public, max-age=30"
+    response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=120, stale-while-revalidate=300"
+    return response
+
 @app.get("/api/catalog")
 def browse_catalog():
     user_id = g.user["user_id"] if g.user else None
@@ -306,7 +360,8 @@ def browse_catalog():
             SELECT status, count(*) AS total FROM watchlist_entry
             WHERE user_id=%s GROUP BY status ORDER BY status
         """, (user_id,)).fetchall() if user_id is not None else []
-    return jsonify(**result, shelves=shelves, dashboard=dashboard, page=page, page_size=30)
+    result["items"] = add_artwork(result["items"])
+    return jsonify(**result, shelves=add_artwork(shelves), dashboard=dashboard, page=page, page_size=30)
 
 @app.get("/api/genres")
 def genres():
@@ -375,7 +430,7 @@ def continue_watching():
             WHERE w.user_id=%s AND w.status='Watching'
             ORDER BY COALESCE(w.updated_at,w.added_at) DESC,w.entry_id DESC LIMIT 6
         """, (g.user["user_id"],)).fetchall()
-    return jsonify(rows)
+    return jsonify(add_artwork(rows))
 
 @app.get("/api/recommendations")
 def recommendations():
@@ -444,7 +499,7 @@ def recommendations():
             ORDER BY ranked.score DESC, ranked.name, ranked.title_id
         """, {"user":user_id,"genre":genre,
               "genres":list(GENRE_ALIASES.get(genre, (genre,))) if genre else []}).fetchall()
-    return jsonify(items=rows)
+    return jsonify(items=add_artwork(rows))
 
 @app.get("/api/titles/<int(signed=True):title_id>")
 def detail(title_id):
@@ -467,6 +522,7 @@ def detail(title_id):
             SELECT provider, score, vote_count, source_url, retrieved_on
             FROM external_rating WHERE title_id=%s ORDER BY provider
         """, (title_id,)).fetchall()
+    add_artwork([title])
     return jsonify(title=title,episodes=episodes,credits=credits,box_office=box,reviews=reviews,
                    ratings=ratings,external_ratings=external_ratings)
 

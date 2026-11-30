@@ -55,7 +55,7 @@ function notify(message,undo) {
     },undo?8000:3500);
 }
 async function api(path,method="GET",body,signal) {
-    const response=await fetch("/api/"+path,{method,signal,headers:{"Content-Type":"application/json","X-CSRF-Token":state.csrf},body:body===undefined?undefined:JSON.stringify(body)});
+    const response=await fetch("/api/"+path,{method,signal,credentials:path==="home"?"omit":"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":state.csrf},body:body===undefined?undefined:JSON.stringify(body)});
     const result=await response.json();
     if(!response.ok) throw new Error(result.error||"Unable to complete this action.");
     return result;
@@ -146,7 +146,7 @@ function confirmRemoval(message) {
 function artwork(frame,title,eager=false,onReady) {
     frame.classList.remove("art-ready");
     frame.replaceChildren(el("span",title.name));
-    const source=window.screenShelfArtwork[title.title_id]||window.screenShelfArtwork[title.name];
+    const source=title.artwork;
     if(!source) {onReady?.();return;}
     const image=new Image();
     image.alt=title.name+" promotional poster";
@@ -697,7 +697,7 @@ async function setView(view,{recordHistory=true}={}) {
         hideSuggestions();
         skeleton($("view-loading"),false);
         window.scrollTo({top:0,behavior:"instant"});
-        loadHomeShelves().catch(error=>notify(error.message));
+        loadHome().catch(()=>{});
         return;
     }
     $("library-heading").textContent={catalog:"Browse catalog",recommendations:"Recommendations",watchlist:"Your watchlist",reviews:"Your reviews",admin:"Catalog workspace","box-office":"Box office"}[view];
@@ -1081,7 +1081,7 @@ async function showDetails(title,prefetched) {
     $("detail-external-ratings").hidden=true;
     $("detail-synopsis").textContent=title.synopsis||"";
     artwork($("detail-poster"),title,true);
-    const source=window.screenShelfArtwork[title.title_id]||window.screenShelfArtwork[title.name];
+    const source=title.artwork;
     $("poster-source").hidden=!source;
     if(source) $("poster-source").href=source.source||source.url;
     skeleton($("detail-overview"),true);
@@ -1659,14 +1659,13 @@ function setupHeroMotion(hero) {
     hero.classList.add("has-ambient-motion");
     sync();
 }
-const featuredTitles=["Inception","The Last of Us","Attack on Titan"];
-const HOME_SHELVES=[
-    {id:"home-top-rated",category:"all",sort:"rating"},
-    {id:"home-new-releases",category:"all",sort:"new"},
-    {id:"home-anime-picks",category:"anime",sort:"rating"},
-];
-let homeShelvesRequest;
-let homeShelvesLoaded=false;
+const HOME_SHELVES={
+    rated:"home-top-rated",
+    latest:"home-new-releases",
+    anime:"home-anime-picks",
+};
+let homeRequest;
+let homeLoaded=false;
 let featuredSelection;
 function makeHomeCard(title) {
     const card=el("article","","home-card");
@@ -1685,37 +1684,35 @@ function makeHomeCard(title) {
     card.append(open,copy);
     return card;
 }
-async function loadHomeShelves() {
-    if(homeShelvesLoaded) return;
-    if(homeShelvesRequest) return homeShelvesRequest;
-    homeShelvesRequest=Promise.allSettled(HOME_SHELVES.map(async shelf=>{
-        const section=$(shelf.id);
-        try {
-            const params=new URLSearchParams({category:shelf.category,sort:shelf.sort,page:"1"});
-            const result=await api("catalog?"+params);
-            const cards=result.items.slice(0,6);
+async function loadHome() {
+    if(homeLoaded) return;
+    if(homeRequest) return homeRequest;
+    $("home-error").hidden=true;
+    homeRequest=api("home").then(data=>{
+        for(const [key,id] of Object.entries(HOME_SHELVES)) {
+            const section=$(id);
+            const cards=data[key];
             section.querySelector(".home-card-grid").replaceChildren(...cards.map(makeHomeCard));
             section.hidden=!cards.length;
             section.setAttribute("aria-busy","false");
-            return cards.length;
-        } catch(error) {
-            section.hidden=true;
-            section.setAttribute("aria-busy","false");
-            throw error;
         }
-    })).then(results=>{
-        homeShelvesLoaded=results.every(result=>result.status==="fulfilled");
-        const failed=results.find(result=>result.status==="rejected");
-        if(failed) throw failed.reason;
-    }).finally(()=>{homeShelvesRequest=null;});
-    return homeShelvesRequest;
+        const picks=data.featured.length?data.featured:data.latest.slice(0,1);
+        renderFeatured(picks);
+        homeLoaded=true;
+    }).catch(error=>{
+        $("hero").hidden=true;
+        $("home-error").hidden=false;
+        throw error;
+    }).finally(()=>{homeRequest=null;});
+    return homeRequest;
 }
+$("home-retry").onclick=()=>busy($("home-retry"),loadHome);
 function showFeature(title) {
     if(featuredSelection===title.title_id) return;
     featuredSelection=title.title_id;
     const hero=$("hero");
     const poster=$("hero-art");
-    const source=window.screenShelfArtwork[title.title_id]||window.screenShelfArtwork[title.name];
+    const source=title.artwork;
     const atmosphere=hero.querySelector(".hero-atmosphere");
     const cover=poster.firstElementChild.classList.contains("current")
         ?poster.lastElementChild:poster.firstElementChild;
@@ -1735,7 +1732,7 @@ function showFeature(title) {
             animate(outgoing,[{opacity:1},{opacity:0}],{duration:260})?.then(()=>outgoing.remove(),()=>outgoing.remove());
         }
         $("featured-title").textContent=title.name;
-        $("featured-meta").textContent=[title.release_year,type(title),...title.genres.slice(0,2)].filter(Boolean).join(" · ");
+        $("featured-meta").textContent=[title.release_year,type(title),...(title.genres||[]).slice(0,2)].filter(Boolean).join(" · ");
         $("featured-description").textContent=title.synopsis||"";
         $("featured-description").hidden=!title.synopsis;
         $("featured-button").disabled=false;
@@ -1764,16 +1761,7 @@ function showFeature(title) {
         if(!initial) showCopy();
     });
 }
-async function loadFeatured(catalogLoaded) {
-    const results=await Promise.allSettled(featuredTitles.map(async name=>{
-        const result=await api("catalog?"+new URLSearchParams({q:name}));
-        return result.items.find(title=>title.name===name);
-    }));
-    const picks=results.flatMap(result=>result.status==="fulfilled"&&result.value?[result.value]:[]);
-    if(!picks.length) {
-        await catalogLoaded;
-        if(state.titles.length) picks.push(state.titles[0]);
-    }
+function renderFeatured(picks) {
     if(!picks.length) {$("hero").hidden=true;return;}
     const options=$("feature-options");
     options.style.setProperty("--feature-count",picks.length);
@@ -1805,13 +1793,11 @@ async function boot() {
     skeleton($("view-loading"),true,"catalog-loading-template");
     try {
         readCatalogLocation();
-        await loadSession();
         const view=locationView();
+        await Promise.all([loadSession(),view==="home"?loadHome().catch(()=>{}):null]);
         if(view==="catalog") browsingContexts.set("catalog",{filter:state.filter,catalogPage,personFilter,genreFilter,
             watchStatus,facets,query:$("search").value,sort:$("sort").value,scroll:window.scrollY});
-        const catalogLoaded=view==="home"?refreshCatalog():setView(view,{recordHistory:false});
-        if(view==="home") loadHomeShelves().catch(error=>notify(error.message));
-        await Promise.all([catalogLoaded,loadFeatured(catalogLoaded)]);
+        if(view!=="home") await setView(view,{recordHistory:false});
         const titleId=new URLSearchParams(location.search).get("title");
         if(titleId&&/^-?\d+$/.test(titleId)) {
             try {

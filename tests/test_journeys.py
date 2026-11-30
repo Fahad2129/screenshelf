@@ -60,6 +60,14 @@ class Journeys(unittest.TestCase):
             token=client.get("/api/session").get_json()["csrf"]
             return client.open("/api/"+path,method=method,json=body,headers={"X-CSRF-Token":token})
         self.assertEqual(client.get("/").status_code,200)
+        home=client.get("/api/home")
+        self.assertEqual(home.status_code,200)
+        self.assertNotIn("Set-Cookie",home.headers)
+        self.assertNotIn("Cookie",home.headers.get("Vary",""))
+        payload=home.get_json()
+        self.assertEqual([title["name"] for title in payload["featured"]],
+                         ["Inception","The Last of Us","Attack on Titan"])
+        self.assertTrue(all(title.get("artwork",{}).get("url") for title in payload["featured"]))
         self.assertEqual(send("watchlist/-2","PUT",{}).status_code,401)
         self.assertEqual(client.post("/api/register",json={}).status_code,403)
         self.assertEqual(send("register","POST",{"username":"Integration","email":self.email,"password":"TestPass123!"}).status_code,201)

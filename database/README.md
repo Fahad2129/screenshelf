@@ -21,5 +21,6 @@ Follow the root README.md for reproducible setup, PostgreSQL configuration, and 
 - seed_box_office_mojo.sql adds sourced theatrical grosses for matching films from the [all-time worldwide chart](https://www.boxofficemojo.com/chart/ww_top_lifetime_gross/) and annual worldwide release charts. Worldwide, US and Canada, and international figures are in USD. Worldwide includes the other two markets. The reporting cutoff is unknown, and each row retains its retrieval date and source.
 - rename_schema.sql migrates the original matterdaddy schema to screenshelf.
 - seed_external_ratings.sql adds dated TVmaze audience scores for unambiguous TV series matches. The source does not supply vote counts. Each score links to its show page. [TVmaze API and licensing](https://www.tvmaze.com/api#licensing)
+- catalog_artwork.json maps title IDs and legacy names to poster URLs and available credits. The API attaches the matching entry to returned cards so visitors download only the artwork metadata they need.
 
 The original data sources are preserved in seed.sql and the source links on title pages. Episode metadata for the added series comes from TVmaze under CC BY-SA. The Numbers supplies the regional box office totals for Spirited Away and Princess Mononoke. Reporting cutoffs are unknown for these rows, so as_of_date remains NULL and retrieved_on records the lookup date.
