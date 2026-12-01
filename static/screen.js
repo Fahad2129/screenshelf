@@ -148,20 +148,29 @@ function artwork(frame,title,eager=false,onReady) {
     frame.replaceChildren(el("span",title.name));
     const source=title.artwork;
     if(!source) {onReady?.();return;}
+    const alternate=source.url
+        .replace(/^(https:\/\/images\.metahub\.space\/poster\/)medium\//,"$1small/")
+        .replace(/^(https:\/\/image\.tmdb\.org\/t\/p\/)w500\//,"$1w342/");
+    let canRetry=alternate!==source.url;
     const image=new Image();
-    image.alt=title.name+" promotional poster";
+    image.alt=title.name+" promotional artwork";
     image.loading=eager?"eager":"lazy";
     image.decoding="async";
     image.referrerPolicy="no-referrer";
     const ready=()=>{
         if(image.parentElement!==frame) return;
+        if(!image.naturalWidth&&canRetry) {
+            canRetry=false;
+            image.src=alternate;
+            return;
+        }
         image.onload=null;
         image.onerror=null;
-        if(image.naturalWidth>0&&image.naturalWidth<image.naturalHeight) {
+        if(image.naturalWidth>0&&(source.allow_landscape||image.naturalWidth<image.naturalHeight)) {
             frame.classList.add("art-ready");
             image.dataset.dimensions=image.naturalWidth+"×"+image.naturalHeight;
         } else image.remove();
-        onReady?.();
+        onReady?.(frame.classList.contains("art-ready")?image.currentSrc:null);
     };
     image.onload=ready;
     image.onerror=ready;
@@ -1712,7 +1721,6 @@ function showFeature(title) {
     featuredSelection=title.title_id;
     const hero=$("hero");
     const poster=$("hero-art");
-    const source=title.artwork;
     const atmosphere=hero.querySelector(".hero-atmosphere");
     const cover=poster.firstElementChild.classList.contains("current")
         ?poster.lastElementChild:poster.firstElementChild;
@@ -1747,7 +1755,7 @@ function showFeature(title) {
         animate(content,[{opacity:initial ? .35 : 0},{opacity:1}],{duration:260});
     }
     if(initial) showCopy();
-    artwork(cover,title,true,()=>{
+    artwork(cover,title,true,imageUrl=>{
         if(featuredSelection!==title.title_id) return;
         for(const layer of poster.children) {
             layer.classList.toggle("current",layer===cover);
@@ -1755,7 +1763,7 @@ function showFeature(title) {
         }
         const nextLayer=atmosphere.firstElementChild.classList.contains("current")
         ?atmosphere.lastElementChild:atmosphere.firstElementChild;
-        nextLayer.style.backgroundImage=cover.classList.contains("art-ready")?"url("+JSON.stringify(source.url)+")":"none";
+        nextLayer.style.backgroundImage=imageUrl?"url("+JSON.stringify(imageUrl)+")":"none";
         for(const layer of atmosphere.children) layer.classList.toggle("current",layer===nextLayer);
         hero.dataset.category=category(title);
         if(!initial) showCopy();
