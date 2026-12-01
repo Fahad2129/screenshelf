@@ -399,8 +399,6 @@ async function refreshCatalog(landing) {
         }));
         renderCards();
         renderSuggestions(result.items,params.get("q"));
-        if(browseMode&&state.user) loadContinueWatching(controller.signal).catch(()=>{});
-        else $("continue-watching").hidden=true;
         skeleton($("view-loading"),false);
         $("result-count").textContent=result.total+(result.total===1?" title":" titles");
         $("catalog-pages").hidden=pages===1||result.shelves.length>0;
@@ -496,7 +494,7 @@ function updateCard(card,title) {
     card.querySelector(".card-type").textContent=type(title);
     card.querySelector(".card-meta").textContent=title.release_year||"";
     const score=card.querySelector(".card-rating");
-    score.textContent=title.watch_status||(title.avg_rating?"★ "+Number(title.avg_rating).toFixed(1):"");
+    score.textContent=title.watch_status||(title.external_score!=null?"External · "+Number(title.external_score).toFixed(1):title.avg_rating?"★ "+Number(title.avg_rating).toFixed(1):"");
     score.hidden=!score.textContent;
     const save=card.querySelector(".save-button");
     const icon=title.watch_status?"✓":"+";
@@ -506,6 +504,10 @@ function updateCard(card,title) {
     }
     save.setAttribute("aria-label",(title.watch_status?"Remove ":"Add ")+title.name+(title.watch_status?" from":" to")+" watchlist");
     save.setAttribute("aria-pressed",String(Boolean(title.watch_status)));
+    const quick=card.querySelector(".watch-quick");
+    quick.hidden=state.view!=="watchlist"||!title.watch_status;
+    quick.querySelector("select").value=title.watch_status||"Plan to Watch";
+    quick.querySelector("button").hidden=title.format!=="Series"||title.watch_status!=="Watching";
 }
 function makeCard(title) {
     if(cards.has(title.title_id)) {
@@ -523,7 +525,20 @@ function makeCard(title) {
     facts.append(el("p","","card-meta"),el("p","","card-rating"));
     copy.append(el("p","","card-type"),heading,facts);
     const save=button("+",()=>busy(save,()=>toggleWatch(card.titleData)),"save-button");
-    card.append(poster,copy,save);
+    const quick=el("div","","watch-quick");
+    const status=el("select");
+    status.setAttribute("aria-label","Watch status for "+title.name);
+    for(const value of ["Plan to Watch","Watching","Completed","Dropped"]) status.add(new Option(value,value));
+    status.onchange=()=>busy(status,async()=>{
+        try {
+            await api("watchlist/"+card.titleData.title_id,"PUT",{status:status.value});
+            await refreshCatalog();
+            notify("Watch status updated.");
+        } catch(error) {status.value=card.titleData.watch_status;throw error;}
+    });
+    const next=button("Mark next watched",()=>busy(next,()=>markNext(card.titleData)),"outline");
+    quick.append(status,next);
+    card.append(poster,copy,save,quick);
     updateCard(card,title);
     cards.set(title.title_id,card);
     return card;
@@ -707,6 +722,7 @@ async function setView(view,{recordHistory=true}={}) {
         skeleton($("view-loading"),false);
         window.scrollTo({top:0,behavior:"instant"});
         loadHome().catch(()=>{});
+        if(state.user) loadContinueWatching().catch(()=>{});
         return;
     }
     $("library-heading").textContent={catalog:"Browse catalog",recommendations:"Recommendations",watchlist:"Your watchlist",reviews:"Your reviews",admin:"Catalog workspace","box-office":"Box office"}[view];
@@ -764,7 +780,7 @@ $("home-explore").onclick=async()=>{
 
 async function loadContinueWatching(signal) {
     const rows=await api("continue-watching","GET",undefined,signal);
-    if(signal?.aborted||state.view!=="catalog"||!state.user) return;
+    if(signal?.aborted||state.view!=="home"||!state.user) return;
     const previousFocus=document.activeElement?.dataset.progressTitle;
     $("continue-items").replaceChildren(...rows.map(row=>{
         const card=el("article","","continue-card");
@@ -817,6 +833,7 @@ async function loadContinueWatching(signal) {
 const usd=new Intl.NumberFormat(undefined,{style:"currency",currency:"USD",maximumFractionDigits:0});
 const recommendationForm=$("recommendation-filters");
 let recommendationRequest;
+let similarTitle;
 async function loadRecommendationGenres(signal) {
     const {category,genre}=recommendationForm.elements;
     const selected=genre.value;
@@ -836,11 +853,13 @@ async function loadRecommendations() {
         await loadRecommendationGenres(controller.signal);
         if(controller.signal.aborted) return;
         const params=new URLSearchParams(new FormData(recommendationForm));
+        if(similarTitle) params.set("similar",similarTitle.title_id);
         const {items}=await api("recommendations?"+params,"GET",undefined,controller.signal);
         if(controller.signal.aborted||state.view!=="recommendations") return;
         results.replaceChildren(...items.map(title=>{
             const card=makeHomeCard(title);
             const reasons=el("ul","","recommendation-reasons");
+            if(title.shared_genres?.length) reasons.append(el("li","Shared genres · "+title.shared_genres.slice(0,3).join(", ")));
             if(title.liked_genres?.length) reasons.append(el("li","From your viewing or reviews · "+title.liked_genres.slice(0,3).join(", ")));
             if(params.get("genre")) reasons.append(el("li","Matches your "+params.get("genre")+" filter"));
             if(title.avg_rating) reasons.append(el("li","ScreenShelf · "+Number(title.avg_rating).toFixed(1)+" / 10"));
@@ -859,6 +878,15 @@ async function loadRecommendations() {
                 reasons.append(item);
             }
             card.querySelector(".home-card-copy").append(reasons);
+            if(state.user) {
+                const dismiss=button("Not interested",()=>busy(dismiss,async()=>{
+                    const path="recommendations/"+title.title_id+"/dismiss";
+                    await api(path,"PUT");
+                    await loadRecommendations();
+                    notify("Pick dismissed.",async()=>{await api(path,"DELETE");await loadRecommendations();});
+                }),"text-button");
+                card.querySelector(".home-card-copy").append(dismiss);
+            }
             return card;
         }));
         $("result-count").textContent=items.length?items.length+" picks":"No picks";
@@ -875,6 +903,11 @@ async function loadRecommendations() {
 }
 recommendationForm.onsubmit=event=>{event.preventDefault();loadRecommendations();};
 recommendationForm.elements.category.onchange=()=>loadRecommendations();
+$("similar-picks").onclick=()=>{
+    similarTitle=null;
+    $("similar-picks").hidden=true;
+    loadRecommendations();
+};
 let boxRequest;
 async function loadBoxOffice() {
     boxRequest?.abort();
@@ -1063,6 +1096,7 @@ $("account-form").onsubmit=async event=>{
         }
         await refreshCatalog();
         if(state.view==="recommendations") await loadRecommendations();
+        if(state.view==="home") await loadContinueWatching();
         if(state.active) renderDetail();
         notify(state.accountMode==="profile"?"Profile updated.":"Welcome, "+state.user.username+".");
     } catch(error) {
@@ -1099,6 +1133,7 @@ async function showDetails(title,prefetched) {
     skeleton($("panel-progress"),true);
     skeleton($("panel-reviews"),true);
     $("detail-save").disabled=true;
+    $("detail-next").hidden=true;
     $("detail-compare").hidden=title.format!=="Movie";
     $("detail-compare").disabled=true;
     updateCompareControls();
@@ -1357,6 +1392,8 @@ function renderDetail() {
     external.hidden=!external.children.length;
     $("detail-save").disabled=false;
     $("detail-save").textContent=t.watch_status?"Manage progress":"＋ Add to watchlist";
+    const lastIndex=d.episodes.findIndex(episode=>episode.episode_id===t.last_episode_id);
+    $("detail-next").hidden=t.watch_status!=="Watching"||!d.episodes[lastIndex+1];
     const overview=$("detail-overview");overview.replaceChildren();
     if(t.genres.length)overview.append(section("Genres",[[t.genres.join(" · "),""]]));
     const cast=d.credits.filter(credit=>credit.character_name);
@@ -1417,20 +1454,73 @@ $("detail-save").onclick=()=>{
     }
     return busy($("detail-save"),()=>toggleWatch(state.active));
 };
+async function markNext(title) {
+    await api("watchlist/"+title.title_id+"/next","POST",{previous_episode_id:title.last_episode_id??null});
+    await refreshCatalog();
+    if(state.view==="home") await loadContinueWatching();
+    if(state.active?.title_id===title.title_id) renderDetail();
+    notify("Next catalog episode marked watched.");
+}
+$("detail-next").onclick=()=>busy($("detail-next"),()=>markNext(state.active));
+$("detail-similar").onclick=async()=>{
+    if(!state.active) return;
+    similarTitle=state.active;
+    recommendationForm.elements.category.value=category(similarTitle);
+    recommendationForm.elements.genre.value="";
+    $("similar-picks").textContent="Clear similar to "+similarTitle.name;
+    $("similar-picks").hidden=false;
+    await closeDialog($("details"));
+    if(state.view==="recommendations") await loadRecommendations();
+    else await setView("recommendations");
+};
+let issueTitle;
+$("detail-report").onclick=()=>{
+    if(!requireAccount("Sign in to report a catalog issue.")) return;
+    issueTitle=state.active;
+    $("catalog-issue-form").reset();
+    $("catalog-issue-form").querySelector(".form-error").textContent="";
+    openDialog($("catalog-issue"));
+};
+$("catalog-issue-form").onsubmit=async event=>{
+    event.preventDefault();
+    const form=event.currentTarget,submit=form.querySelector("[type=submit]");
+    setPending(submit,true);
+    try {
+        await api("titles/"+issueTitle.title_id+"/issues","POST",Object.fromEntries(new FormData(form)));
+        await closeDialog($("catalog-issue"));
+        notify("Catalog issue reported.");
+    } catch(error) {form.querySelector(".form-error").textContent=error.message;}
+    finally {setPending(submit,false);}
+};
 function renderProgress() {
     const panel=$("panel-progress");panel.replaceChildren();
     if(!state.user) {panel.append(button("Sign in to track progress",()=>showAccount("login","Sign in to track your viewing."),"gold"));return;}
     const title=state.active,form=el("form","","form-stack");
     field(form,"Watch status","status","text",title.watch_status||"Plan to Watch",["Plan to Watch","Watching","Completed","Dropped"].map(s=>[s,s]));
-    if(state.detail.episodes.length)field(form,"Last watched episode","last_episode_id","text",title.last_episode_id||"",[
-        ["","No episode selected"],...state.detail.episodes.map(e=>[e.episode_id,"S"+e.season_no+" E"+e.episode_no+" · "+e.name])
-    ]);
+    const episodes=state.detail.episodes;
+    if(title.format==="Series") form.append(el("p",episodes.length
+        ?episodes.length+" episodes listed in ScreenShelf. Some seasons may be incomplete."
+        :"No episodes are listed for this series yet.","muted"));
+    if(episodes.length) {
+        const last=episodes.find(episode=>episode.episode_id===title.last_episode_id);
+        const seasons=[...new Set(episodes.map(episode=>episode.season_no))];
+        const season=field(form,"Season","season","text",last?.season_no??seasons[0],seasons.map(n=>[n,"Season "+n]));
+        const episode=field(form,"Last watched episode","last_episode_id","text","",[]);
+        const updateEpisodes=()=>{
+            const options=episodes.filter(item=>item.season_no===Number(season.value));
+            episode.replaceChildren(new Option("No episode selected",""),...options.map(e=>new Option("E"+e.episode_no+" · "+e.name,e.episode_id)));
+            if(last?.season_no===Number(season.value)) episode.value=last.episode_id;
+        };
+        season.onchange=updateEpisodes;
+        updateEpisodes();
+    }
     const {error,submit}=formFooter(form,"Save progress");
     form.onsubmit=async event=>{
         event.preventDefault();setPending(submit,true);
         const values=Object.fromEntries(new FormData(form));
+        delete values.season;
         values.last_episode_id=values.last_episode_id?Number(values.last_episode_id):null;
-        try {await api("watchlist/"+title.title_id,"PUT",values);await refreshCatalog();notify("Progress saved.");}
+        try {await api("watchlist/"+title.title_id,"PUT",values);await refreshCatalog();renderDetail();notify("Progress saved.");}
         catch(problem){error.textContent=problem.message;}
         finally{setPending(submit,false);}
     };
@@ -1535,6 +1625,36 @@ function labelFor(name){return labels[name]||name.replaceAll("_"," ").replace(/^
 async function loadAdmin() {
     const name=$("admin-resource").value,definition=resources[name];
     const request=++adminRequest;
+    $("quality-filter").hidden=name!=="quality";
+    if(name==="quality") {
+        $("admin-add").hidden=true;
+        const records=await api("admin/catalog-quality?"+new URLSearchParams({check:$("quality-check").value}));
+        if(request!==adminRequest||state.view!=="admin") return;
+        $("result-count").textContent=records.length+" results"+(records.length===100?" shown":"");
+        const header=el("tr");
+        for(const label of ["Title","Issue","Details","Action"]) header.append(el("th",label));
+        $("admin-head").replaceChildren(header);
+        $("admin-rows").replaceChildren(...records.map(record=>{
+            const row=el("tr");
+            const name=el("td");
+            name.append(button(record.name,()=>busy(name.firstChild,async()=>{
+                const detail=await api("titles/"+record.title_id);
+                await showDetails(detail.title,detail);
+            }),"text-button"));
+            const actions=el("td");
+            if(record.issue_id) {
+                const resolve=button("Resolve",()=>busy(resolve,async()=>{
+                    await api("admin/catalog-quality/"+record.issue_id,"PATCH");
+                    await loadAdmin();
+                    notify("Report resolved.");
+                }),"outline");
+                actions.append(resolve);
+            }
+            row.append(name,el("td",record.kind),el("td",record.description||""),actions);
+            return row;
+        }));
+        return;
+    }
     if(name==="audit") {
         $("admin-add").hidden=true;
         const records=await api("admin/audit");
@@ -1587,6 +1707,7 @@ async function loadAdmin() {
     $("admin-rows").replaceChildren(...rows);
 }
 $("admin-resource").onchange=()=>loadAdmin().catch(error=>notify(error.message));
+$("quality-check").onchange=$("admin-resource").onchange;
 $("admin-add").onclick=()=>editRecord();
 async function editRecord(record) {
     const resource=$("admin-resource").value,definition=resources[resource],form=$("editor-form");
@@ -1806,6 +1927,7 @@ async function boot() {
         if(view==="catalog") browsingContexts.set("catalog",{filter:state.filter,catalogPage,personFilter,genreFilter,
             watchStatus,facets,query:$("search").value,sort:$("sort").value,scroll:window.scrollY});
         if(view!=="home") await setView(view,{recordHistory:false});
+        else if(state.user) loadContinueWatching().catch(()=>{});
         const titleId=new URLSearchParams(location.search).get("title");
         if(titleId&&/^-?\d+$/.test(titleId)) {
             try {

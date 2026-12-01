@@ -32,6 +32,10 @@ class GenreOptions(unittest.TestCase):
         self.assertEqual(client.get("/api/box-office?genre=Ecchi").status_code,400)
 
 class Journeys(unittest.TestCase):
+    def delete_issue(self, issue_id):
+        with connect() as connection:
+            connection.execute("DELETE FROM catalog_issue WHERE issue_id=%s",(issue_id,))
+
     def account_client(self):
         client=app.test_client()
         client.environ_base["REMOTE_ADDR"]="2001:db8::"+secrets.token_hex(2)
@@ -77,10 +81,15 @@ class Journeys(unittest.TestCase):
         resume=send("continue-watching").get_json()
         self.assertEqual([(row["title_id"],row["episode_no"]) for row in resume],[(-2,2)])
         self.assertEqual(resume[0]["episodes_watched"],1)
+        self.assertEqual(send("watchlist/-2","PUT",{"status":"Completed"}).status_code,200)
+        self.assertEqual(send("titles/-2").get_json()["title"]["last_episode_id"],-1)
+        self.assertEqual(send("watchlist/-2","PUT",{"status":"Watching"}).status_code,200)
         advance={"status":"Watching","last_episode_id":resume[0]["next_episode_id"],"previous_episode_id":-1}
-        self.assertEqual(send("watchlist/-2","PUT",advance).status_code,200)
+        self.assertEqual(send("watchlist/-2/next","POST",{"previous_episode_id":-1}).status_code,200)
         self.assertEqual(send("watchlist/-2","PUT",advance).status_code,409)
         self.assertEqual(send("continue-watching").get_json()[0]["episodes_watched"],2)
+        self.assertEqual(send("titles/-2/issues","POST",{"kind":"Poster","description":"Test image report"}).status_code,201)
+        self.assertEqual(send("admin/catalog-quality").status_code,403)
         self.assertEqual(send("catalog?watchlist=1&sort=updated").get_json()["items"][0]["title_id"],-2)
         dashboard = send("catalog?watchlist=1&status=Watching").get_json()
         self.assertEqual(dashboard["dashboard"], [{"status": "Watching", "total": 1}])
@@ -101,6 +110,14 @@ class Journeys(unittest.TestCase):
         self.assertTrue(picks)
         self.assertNotIn(-2,[item["title_id"] for item in picks])
         self.assertTrue(any(item["liked_genres"] for item in picks))
+        pick_id=picks[0]["title_id"]
+        self.assertEqual(send(f"recommendations/{pick_id}/dismiss","PUT").status_code,200)
+        self.assertNotIn(pick_id,[row["title_id"] for row in send("recommendations?category=series").get_json()["items"]])
+        self.assertEqual(send(f"recommendations/{pick_id}/dismiss","DELETE").status_code,200)
+        similar=send("recommendations?category=series&similar=-2&priority=genres").get_json()["items"]
+        self.assertTrue(similar and all(row["shared_genres"] for row in similar))
+        rated=send("catalog?category=series&sort=external").get_json()["items"]
+        self.assertTrue(rated[0]["external_score"])
         with connect() as connection:
             rating=connection.execute("SELECT avg_rating FROM title WHERE title_id=-2").fetchone()["avg_rating"]
             expected=connection.execute("SELECT avg(rating) value FROM review WHERE title_id=-2").fetchone()["value"]
@@ -121,6 +138,10 @@ class Journeys(unittest.TestCase):
         self.assertEqual(send("watchlist/-2","DELETE").status_code,200)
         with connect() as connection:
             connection.execute("UPDATE users SET role='Admin' WHERE email=%s",(self.email,))
+        reports=send("admin/catalog-quality?check=reports").get_json()
+        issue=next(row for row in reports if row["description"]=="Test image report")
+        self.addCleanup(self.delete_issue,issue["issue_id"])
+        self.assertEqual(send(f"admin/catalog-quality/{issue['issue_id']}","PATCH").status_code,200)
         def clear_audit():
             with connect() as connection:
                 connection.execute("DELETE FROM admin_audit WHERE actor_id=%s",(user["user_id"],))

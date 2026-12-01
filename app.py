@@ -258,10 +258,12 @@ def browse_catalog():
     categories = {"all": "TRUE", "movies": "t.format='Movie' AND NOT t.is_anime",
                   "series": "t.format='Series' AND NOT t.is_anime", "anime": "t.is_anime"}
     orders = {"name": "exact_title DESC, name, title_id", "new": "release_year DESC NULLS LAST, name, title_id",
-              "rating": "avg_rating DESC NULLS LAST, name, title_id"}
+              "rating": "avg_rating DESC NULLS LAST, name, title_id",
+              "external": "external_score DESC NULLS LAST, name, title_id"}
     if watchlist_only:
         orders.update(added="watch_added DESC, title_id", updated="watch_updated DESC, title_id")
     order = orders.get(request.args.get("sort"), orders["name"])
+    external = "(SELECT avg(score) FROM external_rating er WHERE er.title_id=t.title_id)" if request.args.get("sort") == "external" else "NULL::numeric"
     page = max(1, min(10000, request.args.get("page", 1, type=int)))
     person_id = request.args.get("person", type=int)
     genre = request.args.get("genre") or None
@@ -317,6 +319,7 @@ def browse_catalog():
         result = connection.execute(f"""
             WITH matches AS (
                 SELECT t.title_id,t.name,t.release_year,t.avg_rating,w.status AS watch_status,w.last_episode_id,
+                    {external} AS external_score,
                     lower(t.name)=lower(%(exact)s) AS exact_title,
                     w.added_at AS watch_added, COALESCE(w.updated_at,w.added_at) AS watch_updated
                 FROM title t
@@ -349,7 +352,7 @@ def browse_catalog():
                 COALESCE(json_agg(c ORDER BY p.position) FILTER (WHERE p.title_id IS NOT NULL),'[]') AS items
             FROM page_rows p
             CROSS JOIN LATERAL (
-                SELECT catalog.*,p.watch_status,p.last_episode_id
+                SELECT catalog.*,p.watch_status,p.last_episode_id,p.external_score
                 FROM catalog WHERE catalog.title_id=p.title_id
             ) c
         """, {"user": user_id, "watchlist": watchlist_only, "person": person_id, "status": status, "genre": genre,
@@ -442,6 +445,12 @@ def recommendations():
     genre = request.args.get("genre") or None
     if genre and genre not in MEDIA_GENRES.get(category, ALL_GENRES):
         return fail("That genre is not available for this media type.")
+    weights = {"balanced":(.60,.30,.10),"ratings":(.85,.10,.05),"genres":(.30,.65,.05),"box_office":(.25,.10,.65)}
+    priority = request.args.get("priority","balanced")
+    if priority not in weights:
+        return fail("Choose a recommendation priority.")
+    similar = request.args.get("similar",type=int)
+    audience_weight, genre_weight, gross_weight = weights[priority]
     user_id = g.user["user_id"] if g.user else None
     with connect() as connection:
         rows = connection.execute(f"""
@@ -460,6 +469,10 @@ def recommendations():
                        array_agg(g.genre_name ORDER BY p.liked_titles DESC, g.genre_name) AS liked_genres
                 FROM title_genre tg JOIN preferred p USING (genre_id) JOIN genre g USING (genre_id)
                 GROUP BY tg.title_id
+            ), similar_genres AS (
+                SELECT tg.title_id, array_agg(g.genre_name ORDER BY g.genre_name) AS shared
+                FROM title_genre origin JOIN title_genre tg USING (genre_id) JOIN genre g USING (genre_id)
+                WHERE origin.title_id=%(similar)s AND tg.title_id<>origin.title_id GROUP BY tg.title_id
             ), outside_scores AS (
                 SELECT title_id, avg(score) AS score,
                        json_agg(json_build_object('provider',provider,'score',score,'source_url',source_url)
@@ -472,34 +485,65 @@ def recommendations():
                   AND source LIKE 'https://www.boxofficemojo.com/title/%%'
                 ORDER BY title_id, retrieved_on DESC, as_of_date DESC NULLS LAST, box_office_id DESC
             ), ranked AS (
-                SELECT t.title_id, t.name, t.avg_rating, m.liked_genres,
+                SELECT t.title_id, t.name, t.avg_rating, m.liked_genres, sg.shared,
                        COALESCE(s.sources,'[]') AS external_ratings,
                        b.gross_amount, b.source AS gross_source, b.retrieved_on AS gross_retrieved_on,
-                       0.60 * COALESCE((t.avg_rating+s.score)/2, t.avg_rating, s.score, 5) / 10
-                       + 0.30 * LEAST(COALESCE(m.affinity,0),3) / 3.0
-                       + 0.10 * LEAST(ln(1+COALESCE(b.gross_amount,0))/ln(10000000001.0),1) AS score
+                       %(audience)s * COALESCE((t.avg_rating+s.score)/2, t.avg_rating, s.score, 5) / 10
+                       + %(genre_weight)s * LEAST(COALESCE(cardinality(sg.shared),m.affinity,0),3) / 3.0
+                       + %(gross_weight)s * LEAST(ln(1+COALESCE(b.gross_amount,0))/ln(10000000001.0),1) AS score
                 FROM title t
                 LEFT JOIN genre_matches m USING (title_id)
+                LEFT JOIN similar_genres sg USING (title_id)
                 LEFT JOIN outside_scores s USING (title_id)
                 LEFT JOIN grosses b USING (title_id)
                 WHERE ({categories[category]})
                   AND t.status <> 'Upcoming'
+                  AND (%(similar)s::bigint IS NULL OR sg.shared IS NOT NULL)
                   AND (t.avg_rating IS NOT NULL OR s.score IS NOT NULL OR b.gross_amount IS NOT NULL
-                       OR m.affinity IS NOT NULL OR %(genre)s::text IS NOT NULL)
+                       OR m.affinity IS NOT NULL OR sg.shared IS NOT NULL OR %(genre)s::text IS NOT NULL)
                   AND (%(genre)s::text IS NULL OR EXISTS (
                       SELECT FROM title_genre tg JOIN genre g USING (genre_id)
                       WHERE tg.title_id=t.title_id AND g.genre_name=ANY(%(genres)s::text[])))
                   AND NOT EXISTS (SELECT FROM watchlist_entry w WHERE w.user_id=%(user)s AND w.title_id=t.title_id)
                   AND NOT EXISTS (SELECT FROM review r WHERE r.user_id=%(user)s AND r.title_id=t.title_id)
+                  AND NOT EXISTS (SELECT FROM recommendation_dismissal d WHERE d.user_id=%(user)s AND d.title_id=t.title_id)
                 ORDER BY score DESC, t.name, t.title_id LIMIT 24
             )
-            SELECT c.*, ranked.liked_genres, ranked.external_ratings, ranked.gross_amount,
+            SELECT c.*, ranked.liked_genres, ranked.shared AS shared_genres, ranked.external_ratings, ranked.gross_amount,
                    ranked.gross_source, ranked.gross_retrieved_on
             FROM ranked JOIN catalog c USING (title_id)
             ORDER BY ranked.score DESC, ranked.name, ranked.title_id
-        """, {"user":user_id,"genre":genre,
+        """, {"user":user_id,"genre":genre,"similar":similar,"audience":audience_weight,
+              "genre_weight":genre_weight,"gross_weight":gross_weight,
               "genres":list(GENRE_ALIASES.get(genre, (genre,))) if genre else []}).fetchall()
     return jsonify(items=add_artwork(rows))
+
+@app.route("/api/recommendations/<int(signed=True):title_id>/dismiss", methods=["PUT","DELETE"])
+@member
+def dismiss_recommendation(title_id):
+    with connect() as connection:
+        values=(g.user["user_id"],title_id)
+        if request.method == "PUT":
+            connection.execute("INSERT INTO recommendation_dismissal VALUES (%s,%s) ON CONFLICT DO NOTHING",values)
+        else:
+            connection.execute("DELETE FROM recommendation_dismissal WHERE user_id=%s AND title_id=%s",values)
+    return jsonify(ok=True)
+
+@app.post("/api/titles/<int(signed=True):title_id>/issues")
+@member
+def report_catalog_issue(title_id):
+    form=data()
+    kind=form.get("kind")
+    if kind not in ("Poster","Duplicate","Rating","Episodes","Other"):
+        return fail("Choose an issue type.")
+    description=text_value(form.get("description"),500,True)
+    with connect() as connection:
+        connection.execute("""
+            INSERT INTO catalog_issue (title_id,user_id,kind,description) VALUES (%s,%s,%s,%s)
+            ON CONFLICT (user_id,title_id,kind) DO UPDATE SET description=excluded.description,
+                reported_at=now(), resolved_at=NULL
+        """,(title_id,g.user["user_id"],kind,description))
+    return jsonify(ok=True),201
 
 @app.get("/api/titles/<int(signed=True):title_id>")
 def detail(title_id):
@@ -562,9 +606,34 @@ def watchlist(title_id):
             connection.execute("""
                 INSERT INTO watchlist_entry(user_id,title_id,status,last_episode_id) VALUES (%s,%s,%s,%s)
                 ON CONFLICT(user_id,title_id) DO UPDATE
-                SET status=excluded.status,last_episode_id=excluded.last_episode_id
-            """,(g.user["user_id"],title_id,status,episode_id))
+                SET status=excluded.status,last_episode_id=CASE WHEN %s THEN excluded.last_episode_id
+                                                          ELSE watchlist_entry.last_episode_id END
+            """,(g.user["user_id"],title_id,status,episode_id,"last_episode_id" in form))
     return jsonify(ok=True)
+
+@app.post("/api/watchlist/<int(signed=True):title_id>/next")
+@member
+def mark_next(title_id):
+    previous_id=data().get("previous_episode_id")
+    with connect() as connection:
+        episode=connection.execute("""
+            UPDATE watchlist_entry w SET last_episode_id=(
+                SELECT e.episode_id FROM episode e
+                LEFT JOIN episode last ON last.episode_id=w.last_episode_id
+                WHERE e.title_id=w.title_id AND (last.episode_id IS NULL OR
+                    (e.season_no,e.episode_no)>(last.season_no,last.episode_no))
+                ORDER BY e.season_no,e.episode_no LIMIT 1
+            )
+            WHERE w.title_id=%s AND w.user_id=%s AND w.status='Watching'
+              AND w.last_episode_id IS NOT DISTINCT FROM %s
+              AND EXISTS (SELECT FROM episode e LEFT JOIN episode last ON last.episode_id=w.last_episode_id
+                          WHERE e.title_id=w.title_id AND (last.episode_id IS NULL OR
+                              (e.season_no,e.episode_no)>(last.season_no,last.episode_no)))
+            RETURNING last_episode_id
+        """,(title_id,g.user["user_id"],integer(previous_id) if previous_id is not None else None)).fetchone()
+        if not episode:
+            return fail("No next catalog episode is available, or your progress has changed.",409)
+    return jsonify(episode)
 
 @app.route("/api/reviews/<int(signed=True):title_id>",methods=["POST","PATCH","DELETE"])
 @member
@@ -603,6 +672,54 @@ RESOURCES = {
     "users": ("users","user_id",["username","email","country"]),
     "reviews": ("review","review_id",[]),
 }
+
+@app.get("/api/admin/catalog-quality")
+@admin
+def catalog_quality():
+    check=request.args.get("check","reports")
+    queries={
+        "reports":"""SELECT i.issue_id,t.title_id,t.name,t.release_year,i.kind,i.description
+                     FROM catalog_issue i JOIN title t USING (title_id)
+                     WHERE i.resolved_at IS NULL ORDER BY i.reported_at DESC LIMIT 100""",
+        "duplicates":"""SELECT t.title_id,t.name,t.release_year,'Possible duplicate' AS kind,
+                         'Same normalized name, release year, format, and anime flag' AS description
+                         FROM title t JOIN (
+                           SELECT lower(regexp_replace(name,'[^[:alnum:]]','','g')) AS normalized,
+                                  release_year,format,is_anime FROM title WHERE release_year IS NOT NULL
+                           GROUP BY 1,2,3,4 HAVING count(*)>1
+                         ) d ON d.normalized=lower(regexp_replace(t.name,'[^[:alnum:]]','','g'))
+                            AND (d.release_year,d.format,d.is_anime)=(t.release_year,t.format,t.is_anime)
+                         ORDER BY t.name,t.title_id LIMIT 100""",
+        "ratings":"""SELECT title_id,name,release_year,'Missing external rating' AS kind
+                      FROM title t WHERE NOT EXISTS (SELECT FROM external_rating e WHERE e.title_id=t.title_id)
+                      ORDER BY release_year DESC NULLS LAST,name,title_id LIMIT 100""",
+        "episodes":"""SELECT t.title_id,t.name,t.release_year,'Limited episode metadata' AS kind,
+                       count(e.episode_id)::text || ' episode(s) listed' AS description
+                       FROM title t LEFT JOIN episode e USING (title_id)
+                       WHERE t.format='Series' AND t.status<>'Upcoming'
+                       GROUP BY t.title_id HAVING count(e.episode_id)<=3
+                       ORDER BY count(e.episode_id),t.release_year DESC NULLS LAST,t.name,t.title_id LIMIT 100""",
+    }
+    if check not in (*queries,"posters"):
+        return fail("Choose a catalog quality check.")
+    with connect() as connection:
+        if check=="posters":
+            index=artwork_index()
+            rows=[{**row,"kind":"Missing poster link"} for row in connection.execute(
+                "SELECT title_id,name,release_year FROM title ORDER BY name,title_id"
+            ) if str(row["title_id"]) not in index and row["name"] not in index][:100]
+        else:
+            rows=connection.execute(queries[check]).fetchall()
+    return jsonify(rows)
+
+@app.patch("/api/admin/catalog-quality/<int:issue_id>")
+@admin
+def resolve_catalog_issue(issue_id):
+    with connect() as connection:
+        result=connection.execute("UPDATE catalog_issue SET resolved_at=now() WHERE issue_id=%s AND resolved_at IS NULL",(issue_id,))
+        if not result.rowcount:
+            return fail("Open report not found.",404)
+    return jsonify(ok=True)
 
 @app.get("/api/admin/audit")
 @admin

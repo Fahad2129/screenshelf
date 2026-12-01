@@ -47,6 +47,7 @@
 <div><p class="eyebrow">YOUR NEXT GREAT WATCH STARTS HERE</p><h2>Stories worth making time for.</h2><p>Explore memorable movies, series, and anime selected from the ScreenShelf catalog.</p></div>
 <button id="home-explore" class="gold" type="button">Explore the catalog <span aria-hidden="true">↗</span></button>
 </div>
+<section id="continue-watching" class="continue-shelf" aria-labelledby="continue-heading" hidden><h3 id="continue-heading">Continue watching</h3><div id="continue-items" class="continue-grid"></div></section>
 <div class="home-shelves">
 <section class="home-shelf" id="home-top-rated" aria-labelledby="home-top-rated-heading" aria-busy="true">
 <div class="home-shelf-heading"><div><p class="eyebrow">CATALOG SPOTLIGHT</p><h3 id="home-top-rated-heading">Top rated on ScreenShelf</h3><p>Ranked by reviews from ScreenShelf members.</p></div></div>
@@ -70,7 +71,7 @@
 </div>
 <div class="tools"><div class="search-field"><span class="search-icon" aria-hidden="true"></span><input id="search" type="search" aria-label="Search titles, genres, or people" placeholder="Search titles, genres, or people" maxlength="150" autocomplete="off" aria-controls="search-suggestions"><kbd aria-hidden="true">/</kbd><div id="search-suggestions" role="group" aria-label="Matching titles" hidden></div></div>
 </div>
-<div class="catalog-actions"><select id="sort" aria-label="Sort catalog"><option value="name">Title A–Z</option><option value="new">Newest first</option><option value="rating">Highest rated</option><option value="added" data-watch-sort hidden>Recently added</option><option value="updated" data-watch-sort hidden>Last updated</option></select><button id="browse-mode" class="outline" type="button" hidden>View all titles</button><button id="filter-toggle" class="outline" type="button" aria-expanded="false" aria-controls="advanced-filters">Filters</button></div>
+<div class="catalog-actions"><select id="sort" aria-label="Sort catalog"><option value="name">Title A–Z</option><option value="new">Newest first</option><option value="rating">ScreenShelf rating</option><option value="external">External rating</option><option value="added" data-watch-sort hidden>Recently added</option><option value="updated" data-watch-sort hidden>Last updated</option></select><button id="browse-mode" class="outline" type="button" hidden>View all titles</button><button id="filter-toggle" class="outline" type="button" aria-expanded="false" aria-controls="advanced-filters">Filters</button></div>
 </div>
 <form id="advanced-filters" class="facet-form" hidden>
 <label>Genre<select name="genre" id="catalog-genre"><option value="">Any genre</option></select></label>
@@ -84,13 +85,15 @@
 <div id="active-genre" class="active-genre" hidden><span id="active-genre-name"></span><button id="clear-genre" class="text-button" aria-label="Clear genre filter">×</button></div>
 <div id="filter-chips" class="actions" aria-label="Active filters" hidden></div>
 <div id="watch-summary" class="actions" hidden aria-label="Watchlist counts by status"></div>
-<section id="continue-watching" class="continue-shelf" aria-labelledby="continue-heading" hidden><h3 id="continue-heading">Continue watching</h3><div id="continue-items" class="continue-grid"></div></section>
+
 <section id="recommendations-view" hidden aria-label="Recommendations">
 <p class="muted">Picks use audience ratings, genres you’ve enjoyed, and reported worldwide box office where available.</p>
 <form id="recommendation-filters" class="facet-form">
 <label>Media type<select name="category"><option value="all">Any type</option><option value="movies">Movies</option><option value="series">TV series</option><option value="anime">Anime</option></select></label>
 <label>Genre<select name="genre"><option value="">Any genre</option></select></label>
+<label>Prioritize<select name="priority"><option value="balanced">Balanced</option><option value="ratings">Audience ratings</option><option value="genres">Genre match</option><option value="box_office">Box office</option></select></label>
 <button class="gold" type="submit">Show picks</button>
+<button id="similar-picks" class="outline" type="button" hidden></button>
 </form>
 <div class="recommendation-grid" id="recommendation-results"></div>
 </section>
@@ -113,8 +116,8 @@
 <div id="view-loading" aria-hidden="true"></div>
 <div id="review-history" hidden></div>
 <div id="admin-workspace" hidden>
-<div class="toolbar"><label>Manage <select id="admin-resource"><option value="titles">Titles</option><option value="episodes">Episodes</option><option value="genres">Genres</option><option value="people">People</option><option value="credits">Credits</option><option value="box-office">Box office</option><option value="users">Users</option><option value="reviews">Review moderation</option><option value="audit">Change history</option></select></label><button id="admin-add" class="gold">Add record</button></div>
-<div class="table-wrap"><table><thead id="admin-head"></thead><tbody id="admin-rows"></tbody></table></div>
+<div class="toolbar"><label>Manage <select id="admin-resource"><option value="titles">Titles</option><option value="episodes">Episodes</option><option value="genres">Genres</option><option value="people">People</option><option value="credits">Credits</option><option value="box-office">Box office</option><option value="users">Users</option><option value="reviews">Review moderation</option><option value="audit">Change history</option><option value="quality">Catalog quality</option></select></label><button id="admin-add" class="gold">Add record</button></div>
+<label id="quality-filter" hidden>Check <select id="quality-check"><option value="reports">Open reports</option><option value="posters">Missing poster links</option><option value="duplicates">Possible duplicates</option><option value="ratings">Missing external ratings</option><option value="episodes">Limited episode metadata</option></select></label><div class="table-wrap"><table><thead id="admin-head"></thead><tbody id="admin-rows"></tbody></table></div>
 </div>
 </section>
 <footer><span class="brand">ScreenShelf</span><span>Episode data from <a href="https://www.tvmaze.com/">TVmaze</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA</a><br>Original promotional artwork credited on title pages.</span></footer>
@@ -125,7 +128,7 @@
 <div id="detail-poster" class="poster detail-poster"></div>
 <div class="detail-copy">
 <div class="detail-intro"><p id="detail-meta" class="eyebrow"></p><h2 id="detail-heading"></h2><p id="detail-rating"></p><ul id="detail-external-ratings" class="external-ratings" aria-label="External audience ratings" hidden></ul></div>
-<div class="detail-body"><div class="detail-actions"><button id="detail-save" class="gold">Add to watchlist</button><button id="detail-compare" class="outline" type="button" hidden>Add to comparison</button><button id="detail-share" class="outline" type="button">Copy link</button></div><p id="detail-synopsis"></p><input id="detail-share-url" type="url" aria-label="Title link" readonly hidden><a id="poster-source" class="source-link" target="_blank" rel="noopener noreferrer">Poster source ↗</a></div>
+<div class="detail-body"><div class="detail-actions"><button id="detail-save" class="gold">Add to watchlist</button><button id="detail-compare" class="outline" type="button" hidden>Add to comparison</button><button id="detail-similar" class="outline" type="button">More like this</button><button id="detail-next" class="gold" type="button" hidden>Mark next episode watched</button><button id="detail-share" class="outline" type="button">Copy link</button></div><p id="detail-synopsis"></p><input id="detail-share-url" type="url" aria-label="Title link" readonly hidden><a id="poster-source" class="source-link" target="_blank" rel="noopener noreferrer">Poster source ↗</a> <button id="detail-report" class="text-button" type="button">Report a catalog issue</button></div>
 </div>
 </div>
 <div class="detail-tabs" role="tablist" aria-label="Title information"><button role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview">Overview</button><button role="tab" id="tab-progress" aria-controls="panel-progress" aria-selected="false" data-tab="progress">Your progress</button><button role="tab" id="tab-reviews" aria-controls="panel-reviews" aria-selected="false" data-tab="reviews">Reviews</button></div>
@@ -152,6 +155,15 @@
 </div>
 </dialog>
 <dialog id="editor" class="compact-dialog" aria-labelledby="editor-heading"><button data-close class="close-button" aria-label="Close editor">×</button><p class="eyebrow">Catalog administration</p><h2 id="editor-heading">Edit record</h2><form id="editor-form" class="form-stack"></form></dialog>
+<dialog id="catalog-issue" class="compact-dialog" aria-labelledby="issue-heading">
+<button data-close class="close-button" aria-label="Close report">×</button>
+<h2 id="issue-heading">Report a catalog issue</h2>
+<form id="catalog-issue-form" class="form-stack">
+<label>Issue type<select name="kind"><option>Poster</option><option>Duplicate</option><option>Rating</option><option>Episodes</option><option>Other</option></select></label>
+<label>Details<textarea name="description" maxlength="500" required></textarea></label>
+<p class="form-error" role="alert"></p><button class="gold" type="submit">Send report</button>
+</form>
+</dialog>
 <dialog id="confirmation" class="compact-dialog" aria-labelledby="confirm-heading"><h2 id="confirm-heading">Remove this record?</h2><p id="confirm-message"></p><div class="actions"><button class="outline" id="confirm-cancel">Cancel</button><button class="gold" id="confirm-yes">Remove</button></div></dialog>
 <div id="toast" class="toast" inert><span id="toast-message" role="status"></span><button id="toast-action" type="button" hidden>Undo</button></div>
 </body>

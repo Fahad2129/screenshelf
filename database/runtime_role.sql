@@ -12,6 +12,8 @@ GRANT USAGE ON SCHEMA screenshelf TO screenshelf_runtime;
 GRANT SELECT ON screenshelf.catalog, screenshelf.review_history TO screenshelf_runtime;
 GRANT SELECT ON screenshelf.admin_audit TO screenshelf_runtime;
 GRANT SELECT ON screenshelf.external_rating TO screenshelf_runtime;
+GRANT SELECT, INSERT, DELETE ON screenshelf.recommendation_dismissal TO screenshelf_runtime;
+GRANT SELECT, INSERT, UPDATE ON screenshelf.catalog_issue TO screenshelf_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON screenshelf.auth_throttle TO screenshelf_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     screenshelf.title, screenshelf.episode, screenshelf.genre, screenshelf.title_genre,

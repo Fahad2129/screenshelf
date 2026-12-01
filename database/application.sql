@@ -1,4 +1,19 @@
 BEGIN;
+CREATE TABLE IF NOT EXISTS screenshelf.recommendation_dismissal (
+    user_id bigint REFERENCES screenshelf.users ON DELETE CASCADE,
+    title_id bigint REFERENCES screenshelf.title ON DELETE CASCADE,
+    PRIMARY KEY (user_id, title_id)
+);
+CREATE TABLE IF NOT EXISTS screenshelf.catalog_issue (
+    issue_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title_id bigint NOT NULL REFERENCES screenshelf.title ON DELETE CASCADE,
+    user_id bigint REFERENCES screenshelf.users ON DELETE SET NULL,
+    kind text NOT NULL CHECK (kind IN ('Poster', 'Duplicate', 'Rating', 'Episodes', 'Other')),
+    description text NOT NULL CHECK (length(btrim(description)) BETWEEN 1 AND 500),
+    reported_at timestamptz NOT NULL DEFAULT now(),
+    resolved_at timestamptz,
+    UNIQUE (user_id, title_id, kind)
+);
 CREATE TABLE IF NOT EXISTS screenshelf.external_rating (
     title_id bigint REFERENCES screenshelf.title ON DELETE CASCADE,
     provider text CHECK (btrim(provider) <> ''),
@@ -13,6 +28,9 @@ DO $$
 BEGIN
     IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'screenshelf_runtime') THEN
         GRANT SELECT ON screenshelf.external_rating TO screenshelf_runtime;
+        GRANT SELECT, INSERT, DELETE ON screenshelf.recommendation_dismissal TO screenshelf_runtime;
+        GRANT SELECT, INSERT, UPDATE ON screenshelf.catalog_issue TO screenshelf_runtime;
+        GRANT USAGE ON SEQUENCE screenshelf.catalog_issue_issue_id_seq TO screenshelf_runtime;
     END IF;
 END;
 $$;
