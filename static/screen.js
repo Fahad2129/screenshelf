@@ -151,7 +151,7 @@ function artwork(frame,title,eager=false,onReady) {
     const alternate=source.url
         .replace(/^(https:\/\/images\.metahub\.space\/poster\/)medium\//,"$1small/")
         .replace(/^(https:\/\/image\.tmdb\.org\/t\/p\/)w500\//,"$1w342/");
-    let canRetry=alternate!==source.url;
+    const alternatives=[...new Set([alternate,source.fallback_url])].filter(url=>url&&url!==source.url);
     const image=new Image();
     image.alt=title.name+" promotional artwork";
     image.loading=eager?"eager":"lazy";
@@ -159,14 +159,14 @@ function artwork(frame,title,eager=false,onReady) {
     image.referrerPolicy="no-referrer";
     const ready=()=>{
         if(image.parentElement!==frame) return;
-        if(!image.naturalWidth&&canRetry) {
-            canRetry=false;
-            image.src=alternate;
+        const usable=image.naturalWidth>=60&&image.naturalHeight>=60;
+        if(!usable&&alternatives.length) {
+            image.src=alternatives.shift();
             return;
         }
         image.onload=null;
         image.onerror=null;
-        if(image.naturalWidth>0&&(source.allow_landscape||image.naturalWidth<image.naturalHeight)) {
+        if(usable) {
             frame.classList.add("art-ready");
             image.dataset.dimensions=image.naturalWidth+"×"+image.naturalHeight;
         } else image.remove();
