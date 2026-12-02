@@ -10,7 +10,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from urllib.parse import urlparse
-from db import connect, psycopg
+from db import connect, connection_parameters, psycopg
 from psycopg import sql
 from provider_identity import load_provider_identities
 
@@ -78,42 +78,46 @@ def run_training():
         raise SystemExit("Training cancelled.")
     if not any(os.getenv(key) for key in ("DATABASE_URL","PGPASSWORD","PGPASSFILE")):
         os.environ["PGPASSWORD"]=getpass.getpass("PostgreSQL password: ")
-    with connect() as connection:
+    database_parameters=connection_parameters()
+    with connect(database_parameters) as connection:
         require_model_tables(connection)
+    with connect(database_parameters) as connection:
         titles=load_training_catalog(connection)
-        training=load_training_module()
-        encoder=None
-        if args.dry_run:
-            with tempfile.TemporaryDirectory() as cache_dir:
-                rows,stats=training.build_neighbors(
-                    titles,k=args.k,no_synopsis=args.no_synopsis,encoder=encoder,
-                    cache_dir=cache_dir,
-                )
-        else:
+    training=load_training_module()
+    encoder=None
+    if args.dry_run:
+        with tempfile.TemporaryDirectory() as cache_dir:
             rows,stats=training.build_neighbors(
                 titles,k=args.k,no_synopsis=args.no_synopsis,encoder=encoder,
-                cache_dir=root/".recommendation-cache",
+                cache_dir=cache_dir,
             )
-        params=dict(training.CONFIG,k=args.k,no_synopsis=args.no_synopsis)
-        if not args.no_synopsis:
-            params["synopsis_model"]=training.SYNOPSIS_MODEL
-        if args.dry_run:
-            print("Dry run; no database rows written.")
-        else:
-            stamp=datetime.now(timezone.utc)
-            version="emb-{}-{}".format(
-                stamp.strftime("%Y%m%dT%H%M%S%fZ"),
-                hashlib.sha256(json.dumps(params,sort_keys=True).encode()).hexdigest()[:8],
-            )
+    else:
+        rows,stats=training.build_neighbors(
+            titles,k=args.k,no_synopsis=args.no_synopsis,encoder=encoder,
+            cache_dir=root/".recommendation-cache",
+        )
+    params=dict(training.CONFIG,k=args.k,no_synopsis=args.no_synopsis)
+    if not args.no_synopsis:
+        params["synopsis_model"]=training.SYNOPSIS_MODEL
+    if args.dry_run:
+        print("Dry run; no database rows written.")
+    else:
+        stamp=datetime.now(timezone.utc)
+        version="emb-{}-{}".format(
+            stamp.strftime("%Y%m%dT%H%M%S%fZ"),
+            hashlib.sha256(json.dumps(params,sort_keys=True).encode()).hexdigest()[:8],
+        )
+        with connect(database_parameters,connect_timeout=30,
+                      keepalives=1,keepalives_idle=30) as connection:
             training.replace_model_rows(
                 connection,rows,version,params,len(titles),stamp,
             )
-            stats["model_version"]=version
-        print("title_count={title_count} metadata_vectors={metadata_vector_count} "
-              "synopsis_vectors={synopsis_vector_count} neighbor_rows={neighbor_rows} "
-              "elapsed_seconds={elapsed_seconds:.2f}".format(**stats))
-        if not args.dry_run:
-            print("model_version={}".format(stats["model_version"]))
+        stats["model_version"]=version
+    print("title_count={title_count} metadata_vectors={metadata_vector_count} "
+          "synopsis_vectors={synopsis_vector_count} neighbor_rows={neighbor_rows} "
+          "elapsed_seconds={elapsed_seconds:.2f}".format(**stats))
+    if not args.dry_run:
+        print("model_version={}".format(stats["model_version"]))
 
 def run_evaluation():
     if os.getenv("DATABASE_URL"):
@@ -132,16 +136,6 @@ def run_evaluation():
     with connect() as connection:
         require_model_tables(connection)
         titles=load_training_catalog(connection)
-        meta_rows,_=training.build_neighbors(titles,k=50,no_synopsis=True,
-                                             cache_dir=root/".recommendation-cache")
-        full_rows,_=training.build_neighbors(titles,k=50,
-                                             cache_dir=root/".recommendation-cache")
-        neighbors_by_model=[]
-        for rows in (meta_rows,full_rows):
-            mapping={}
-            for row in rows:
-                mapping.setdefault(row["title_id"],[]).append(row)
-            neighbors_by_model.append(mapping)
         signal_by_user={}
         user_ids=connection.execute("SELECT user_id FROM users WHERE role='Member'").fetchall()
         for user in user_ids:
@@ -152,65 +146,75 @@ def run_evaluation():
             if len(positives)>=5:
                 known={int(row["title_id"]) for row in rows if row["known"]}
                 signal_by_user[int(user["user_id"])]=(positives,known)
-        title_by_id={int(title["title_id"]):title for title in titles}
-        excluded_genres={"adult","hentai","ecchi"}
-        popularity=sorted(
-            (title for title in titles if title["status"]!="Upcoming" and not
-             excluded_genres.intersection(genre.casefold() for genre in title["genres"])),
-            key=lambda title:(-(float(title.get("avg_rating") or 0)),
-                              -int(title.get("review_count") or 0),int(title["title_id"])),
-        )
-        cases=[]
-        if len(signal_by_user)>=20:
-            for positives,known in signal_by_user.values():
-                for hidden in positives:
-                    seeds=[row for row in positives if int(row["title_id"])!=int(hidden["title_id"])]
-                    hidden_id=int(hidden["title_id"])
-                    cases.append((seeds,hidden_id,known-{hidden_id}))
-        else:
-            rng=random.Random(17)
-            by_genre={}
-            for title in titles:
-                if title["status"]!="Upcoming":
-                    for genre in title["genres"]:
-                        by_genre.setdefault(genre,[]).append(int(title["title_id"]))
-            genres=[genre for genre,ids in by_genre.items() if len(ids)>=5]
-            if not genres:
-                raise SystemExit("Evaluation requires a catalog genre shared by at least five titles.")
-            for _ in range(200):
-                genre=rng.choice(genres)
-                chosen=rng.sample(by_genre[genre],5)
-                hidden=chosen.pop(rng.randrange(5))
-                cases.append(([{"title_id":title_id,"strength":1.0} for title_id in chosen],
-                              hidden,set(chosen)))
-        hits={"Popularity":0,"Metadata":0,"Metadata + synopsis":0}
-        for seeds,hidden,excluded in cases:
-            excluded=set(excluded)
-            base=[int(title["title_id"]) for title in popularity
-                  if int(title["title_id"]) not in excluded][:24]
-            if hidden in base:
-                hits["Popularity"]+=1
-            for index,(mapping,label) in enumerate(zip(neighbors_by_model,
-                                                       ("Metadata","Metadata + synopsis"))):
-                scores={}
-                for seed in seeds:
-                    for neighbor in mapping.get(int(seed["title_id"]),()):
-                        candidate=int(neighbor["neighbor_id"])
-                        if candidate not in excluded and candidate in title_by_id:
-                            scores[candidate]=scores.get(candidate,0)+float(seed.get("strength",1))*neighbor["score"]
-                ranked=sorted(scores,key=lambda title_id:(
-                    -scores[title_id],
-                    -(float(title_by_id[title_id].get("avg_rating") or 0)),
-                    -int(title_by_id[title_id].get("review_count") or 0),
-                    title_id,
-                ))[:24]
-                if hidden in ranked:
-                    hits[label]+=1
-        print("Evaluation cases: {}".format(len(cases)))
-        print("{:<24}{}".format("Model","Hit-rate@24"))
-        for label,count in hits.items():
-            rate=count/len(cases) if cases else 0
-            print("{:<24}{:.3f}".format(label,rate))
+    meta_rows,_=training.build_neighbors(titles,k=50,no_synopsis=True,
+                                         cache_dir=root/".recommendation-cache")
+    full_rows,_=training.build_neighbors(titles,k=50,
+                                         cache_dir=root/".recommendation-cache")
+    neighbors_by_model=[]
+    for rows in (meta_rows,full_rows):
+        mapping={}
+        for row in rows:
+            mapping.setdefault(row["title_id"],[]).append(row)
+        neighbors_by_model.append(mapping)
+    title_by_id={int(title["title_id"]):title for title in titles}
+    excluded_genres={"adult","hentai","ecchi"}
+    popularity=sorted(
+        (title for title in titles if title["status"]!="Upcoming" and not
+         excluded_genres.intersection(genre.casefold() for genre in title["genres"])),
+        key=lambda title:(-(float(title.get("avg_rating") or 0)),
+                          -int(title.get("review_count") or 0),int(title["title_id"])),
+    )
+    cases=[]
+    if len(signal_by_user)>=20:
+        for positives,known in signal_by_user.values():
+            for hidden in positives:
+                seeds=[row for row in positives if int(row["title_id"])!=int(hidden["title_id"])]
+                hidden_id=int(hidden["title_id"])
+                cases.append((seeds,hidden_id,known-{hidden_id}))
+    else:
+        rng=random.Random(17)
+        by_genre={}
+        for title in titles:
+            if title["status"]!="Upcoming":
+                for genre in title["genres"]:
+                    by_genre.setdefault(genre,[]).append(int(title["title_id"]))
+        genres=[genre for genre,ids in by_genre.items() if len(ids)>=5]
+        if not genres:
+            raise SystemExit("Evaluation requires a catalog genre shared by at least five titles.")
+        for _ in range(200):
+            genre=rng.choice(genres)
+            chosen=rng.sample(by_genre[genre],5)
+            hidden=chosen.pop(rng.randrange(5))
+            cases.append(([{"title_id":title_id,"strength":1.0} for title_id in chosen],
+                          hidden,set(chosen)))
+    hits={"Popularity":0,"Metadata":0,"Metadata + synopsis":0}
+    for seeds,hidden,excluded in cases:
+        excluded=set(excluded)
+        base=[int(title["title_id"]) for title in popularity
+              if int(title["title_id"]) not in excluded][:24]
+        if hidden in base:
+            hits["Popularity"]+=1
+        for mapping,label in zip(neighbors_by_model,
+                                 ("Metadata","Metadata + synopsis")):
+            scores={}
+            for seed in seeds:
+                for neighbor in mapping.get(int(seed["title_id"]),()):
+                    candidate=int(neighbor["neighbor_id"])
+                    if candidate not in excluded and candidate in title_by_id:
+                        scores[candidate]=scores.get(candidate,0)+float(seed.get("strength",1))*neighbor["score"]
+            ranked=sorted(scores,key=lambda title_id:(
+                -scores[title_id],
+                -(float(title_by_id[title_id].get("avg_rating") or 0)),
+                -int(title_by_id[title_id].get("review_count") or 0),
+                title_id,
+            ))[:24]
+            if hidden in ranked:
+                hits[label]+=1
+    print("Evaluation cases: {}".format(len(cases)))
+    print("{:<24}{}".format("Model","Hit-rate@24"))
+    for label,count in hits.items():
+        rate=count/len(cases) if cases else 0
+        print("{:<24}{:.3f}".format(label,rate))
 
 if args.action=="train_embeddings":
     run_training()

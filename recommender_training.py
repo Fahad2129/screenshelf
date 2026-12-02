@@ -222,6 +222,7 @@ def build_neighbors(titles, k=50, no_synopsis=False, encoder=None, cache_dir=".r
 
 def replace_model_rows(connection, rows, model_version, params, title_count, trained_at):
     """Install a complete version in one transaction, then remove old versions."""
+    progress_interval = 10000
     with connection.transaction():
         if rows:
             with connection.cursor() as cursor:
@@ -229,11 +230,16 @@ def replace_model_rows(connection, rows, model_version, params, title_count, tra
                     """COPY screenshelf.title_neighbors
                        (model_version,title_id,neighbor_id,rank,score) FROM STDIN"""
                 ) as copy:
-                    for row in rows:
+                    for index, row in enumerate(rows, start=1):
                         copy.write_row((
                             model_version, row["title_id"], row["neighbor_id"],
                             row["rank"], row["score"],
                         ))
+                        if index % progress_interval == 0 or index == len(rows):
+                            print(
+                                "Neighbor rows written: {}/{}".format(index, len(rows)),
+                                flush=True,
+                            )
         connection.execute(
             """INSERT INTO recommender_model_state
                (singleton,model_version,trained_at,params,title_count)

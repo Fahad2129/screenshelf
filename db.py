@@ -7,17 +7,31 @@ sys.path.insert(0, str(Path(__file__).parent / ".dependencies"))
 import psycopg
 from psycopg.rows import dict_row
 
-def connect():
+def connection_parameters(connect_timeout=5):
     database_url = os.getenv("DATABASE_URL")
+    parameters = {
+        "connect_timeout": connect_timeout,
+        "row_factory": dict_row,
+        "options": "-c search_path=screenshelf,pg_catalog",
+    }
     if database_url:
-        return psycopg.connect(database_url, connect_timeout=5, row_factory=dict_row,
-                               options="-c search_path=screenshelf,pg_catalog")
-    return psycopg.connect(
-        host=os.getenv("PGHOST", "127.0.0.1"), port=os.getenv("PGPORT", "5432"),
-        dbname=os.getenv("PGDATABASE", "screenshelf"), user=os.getenv("PGUSER", "postgres"),
-        password=os.getenv("PGPASSWORD"), connect_timeout=5, row_factory=dict_row,
-        options="-c search_path=screenshelf,pg_catalog",
-    )
+        parameters["conninfo"] = database_url
+    else:
+        parameters.update({
+            "host": os.getenv("PGHOST", "127.0.0.1"),
+            "port": os.getenv("PGPORT", "5432"),
+            "dbname": os.getenv("PGDATABASE", "screenshelf"),
+            "user": os.getenv("PGUSER", "postgres"),
+            "password": os.getenv("PGPASSWORD"),
+        })
+    return parameters
+
+
+def connect(parameters=None, **connection_options):
+    kwargs = connection_parameters() if parameters is None else dict(parameters)
+    kwargs.update(connection_options)
+    conninfo = kwargs.pop("conninfo", "")
+    return psycopg.connect(conninfo, **kwargs)
 
 CATALOG = """
 SELECT c.*, w.status AS watch_status, w.last_episode_id

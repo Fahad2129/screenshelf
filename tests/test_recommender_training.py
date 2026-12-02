@@ -1,8 +1,14 @@
 import contextlib
 import copy
+import io
+import os
+import runpy
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 try:
     import numpy as np
@@ -99,15 +105,128 @@ class EmbeddingTraining(unittest.TestCase):
     def test_atomic_swap_keeps_only_the_current_version(self):
         connection = FakeConnection()
         stamp = "timestamp"
-        training.replace_model_rows(connection, [
-            {"title_id": 1, "neighbor_id": 2, "rank": 1, "score": .8},
-        ], "v1", {"k": 1}, 2, stamp)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            training.replace_model_rows(connection, [
+                {"title_id": 1, "neighbor_id": 2, "rank": 1, "score": .8},
+            ], "v1", {"k": 1}, 2, stamp)
+        self.assertIn("Neighbor rows written: 1/1", output.getvalue())
         training.replace_model_rows(connection, [
             {"title_id": 1, "neighbor_id": 3, "rank": 1, "score": .7},
         ], "v2", {"k": 1}, 3, stamp)
         self.assertEqual(connection.state["model_version"], "v2")
         self.assertEqual({row[0] for row in connection.state["neighbors"]}, {"v2"})
         self.assertEqual(connection.state["neighbors"][0][2], 3)
+
+class DatabaseConnectionOptions(unittest.TestCase):
+    def test_remote_write_options_reach_psycopg(self):
+        import db
+
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://db.example/test"}), \
+                patch.object(db.psycopg, "connect") as psycopg_connect:
+            db.connect(connect_timeout=30, keepalives=1, keepalives_idle=30)
+        psycopg_connect.assert_called_once_with(
+            "postgresql://db.example/test",
+            connect_timeout=30,
+            row_factory=db.dict_row,
+            keepalives=1,
+            keepalives_idle=30,
+            options="-c search_path=screenshelf,pg_catalog",
+        )
+
+
+class TrainingConnectionLifecycle(unittest.TestCase):
+    def test_training_closes_read_connections_before_compute_and_uses_keepalives_for_write(self):
+        connections = []
+        connect_calls = []
+
+        class Result:
+            def fetchall(self):
+                return []
+
+            def fetchone(self):
+                return {"relation": "screenshelf.table"}
+
+        class Connection:
+            closed = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                self.closed = True
+                return False
+
+            def execute(self, query, params=None):
+                return Result()
+
+        connection_parameters = {"connection": "captured-once"}
+
+        def fake_connect(parameters=None, **options):
+            connect_calls.append((parameters, options))
+            connection = Connection()
+            connections.append(connection)
+            return connection
+
+        training_module = types.ModuleType("recommender_training")
+        training_module.CONFIG = {}
+        training_module.SYNOPSIS_MODEL = "stub-model"
+
+        def build_neighbors(titles, **kwargs):
+            self.assertEqual(len(connections), 2)
+            self.assertTrue(all(connection.closed for connection in connections))
+            return [], {
+                "title_count": len(titles),
+                "metadata_vector_count": 0,
+                "synopsis_vector_count": 0,
+                "neighbor_rows": 0,
+                "elapsed_seconds": 0.0,
+            }
+
+        def replace_model_rows(connection, rows, model_version, params, title_count, trained_at):
+            self.assertIs(connection, connections[2])
+            self.assertFalse(connection.closed)
+            self.assertTrue(connections[0].closed)
+            self.assertTrue(connections[1].closed)
+
+        training_module.build_neighbors = build_neighbors
+        training_module.replace_model_rows = replace_model_rows
+        from db import psycopg as psycopg_module
+        db_module = types.ModuleType("db")
+        db_module.connect = fake_connect
+        db_module.connection_parameters = lambda: connection_parameters
+        db_module.psycopg = psycopg_module
+        provider_module = types.ModuleType("provider_identity")
+        provider_module.load_provider_identities = lambda connection: (0, 0)
+        modules = {
+            "db": db_module,
+            "provider_identity": provider_module,
+            "recommender_training": training_module,
+        }
+        environment = {
+            "DATABASE_URL": "",
+            "PGHOST": "127.0.0.1",
+            "PGDATABASE": "screenshelf",
+            "PGPASSWORD": "test-only",
+        }
+        with patch.dict(sys.modules, modules), patch.dict(os.environ, environment), \
+                patch.object(sys, "argv", [
+                    "manage.py", "train_embeddings", "--yes", "--no-synopsis",
+                ]), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as result:
+                runpy.run_path(
+                    str(Path(__file__).resolve().parents[1] / "manage.py"),
+                    run_name="__main__",
+                )
+        self.assertEqual(result.exception.code, 0)
+        self.assertEqual(len(connect_calls), 3)
+        self.assertEqual([parameters for parameters, _ in connect_calls],
+                         [connection_parameters] * 3)
+        self.assertEqual(connect_calls[0][1], {})
+        self.assertEqual(connect_calls[1][1], {})
+        self.assertEqual(connect_calls[2][1], {
+            "connect_timeout": 30, "keepalives": 1, "keepalives_idle": 30,
+        })
 
 
 class FakeConnection:
