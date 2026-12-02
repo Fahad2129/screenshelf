@@ -43,7 +43,7 @@ A Completed status records the member's choice. Episode counts in the seed are p
 
 ## 3. Data model and entity count
 
-The physical database has fifteen tables. Eight main entities are USERS, TITLE, EPISODE, GENRE, PERSON, REVIEW, WATCHLIST_ENTRY, and BOX_OFFICE. CREDIT is an associative entity with attributes. TITLE_GENRE is a junction table. ADMIN_AUDIT records administrative changes, and AUTH_THROTTLE stores short-lived authentication request counts. EXTERNAL_RATING stores one sourced score per title and provider with its retrieval date. ScreenShelf's review average is calculated from its members' reviews. RECOMMENDATION_DISMISSAL stores per-user exclusions. CATALOG_ISSUE records reported metadata problems and when administrators resolve them.
+The physical database has sixteen tables. Eight main entities are USERS, TITLE, EPISODE, GENRE, PERSON, REVIEW, WATCHLIST_ENTRY, and BOX_OFFICE. CREDIT is an associative entity with attributes. TITLE_GENRE is a junction table. ADMIN_AUDIT records administrative changes, and AUTH_THROTTLE stores short-lived authentication request counts. EXTERNAL_RATING stores one sourced score per title and provider with its retrieval date. ScreenShelf's review average is calculated from its members' reviews. RECOMMENDATION_DISMISSAL stores per-user exclusions. CATALOG_ISSUE records reported metadata problems and when administrators resolve them.
 
 The course requirement says 6–8 entities. Counting eight main entities satisfies one interpretation, while counting CREDIT as an entity gives nine, matching the original draft. This interpretation requires instructor confirmation. The implementation preserves the documented credits and genre requirements and explicitly records this open issue.
 
@@ -70,6 +70,9 @@ The view's genre array is a presentation result derived from normalized relation
 - CHECK constraints restrict ratings, numeric ranges, currencies, and empty required names.
 - UNIQUE constraints prevent duplicate personal records, episode numbering, and duplicate credits.
 - add_review is called by the review creation API. CHECK and UNIQUE constraints validate its insert.
+- advance_watch_progress locks a member's watchlist row and advances only if the last watched episode matches the request.
+- title_review_summary calculates the average and count from REVIEW for title details. Catalog-wide ranking keeps the trigger-maintained cache. On the local 30,000-title catalog, median PostgreSQL execution time was 28.8 ms with the cache, 73.1 ms with the view, and 0.071 ms for a single-title view lookup.
+- title_provider_identity enforces a unique provider/ID pair and at most one ID per provider on a title. Setup skips ambiguous source IDs. The TMDB import uses these keys to verify ownership before writing a score.
 - review_refresh_title_rating runs after every review insertion, update, or deletion and calls refresh_title_rating.
 - The review API locks the title row before writes, serializing application review updates for each title. Trigger updates and review changes commit together.
 - catalog exposes titles with genres, episode counts, and review counts.

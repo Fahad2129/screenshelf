@@ -201,7 +201,9 @@ function readCatalogLocation() {
     const params=new URLSearchParams(location.search);
     const category=params.get("category");
     state.filter=["movies","series","anime"].includes(category)?category:"all";
-    genreFilter=params.get("genre")?.slice(0,150)||null;
+    const genre=params.get("genre")?.slice(0,150);
+    const legacyGenres={"sci-fi":"Science Fiction","science-fiction":"Science Fiction",sports:"Sport"};
+    genreFilter=genre?(legacyGenres[genre.toLowerCase()]||genre):null;
     facets=Object.fromEntries(Object.keys(facetLabels).flatMap(key=>{
         const value=params.get(key);
         return value&&/^\d{1,4}$/.test(value)?[[key,value]]:[];
@@ -291,15 +293,8 @@ function renderFacets() {
     }));
     chips.hidden=!chips.children.length;
 }
-const genreRequests=new Map();
 function genreOptions(category) {
-    if(!genreRequests.has(category)) {
-        genreRequests.set(category,api("genres?"+new URLSearchParams({category})).catch(error=>{
-            genreRequests.delete(category);
-            throw error;
-        }));
-    }
-    return genreRequests.get(category);
+    return api("genres?"+new URLSearchParams({category}));
 }
 function updateGenreOptions(select,category) {
     return genreOptions(category).then(genres=>{

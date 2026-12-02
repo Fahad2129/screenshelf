@@ -25,32 +25,23 @@ app.config.update(
 )
 DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_hex(32))
 AUTH_LIMIT_MESSAGE = "Too many attempts. Try again later."
-MEDIA_GENRES = {
-    "movies": (
-        "Action", "Adventure", "Animation", "Biography", "Comedy", "Crime", "Documentary",
-        "Drama", "Family", "Fantasy", "Food", "History", "Horror", "Legal", "Martial Arts",
-        "Medical", "Music", "Musical", "Mystery", "Noir", "Psychological", "Romance",
-        "Science Fiction", "Slice of Life", "Sport", "Supernatural", "Thriller", "Travel",
-        "War", "Western",
-    ),
-    "series": (
-        "Action", "Adventure", "Animation", "Biography", "Comedy", "Crime", "Documentary",
-        "Drama", "Family", "Fantasy", "Food", "History", "Horror", "Legal", "Martial Arts",
-        "Medical", "Music", "Musical", "Mystery", "Noir", "Psychological", "Romance",
-        "Science Fiction", "Slice of Life", "Soap Opera", "Sport", "Supernatural", "Thriller",
-        "Travel", "War", "Western",
-    ),
-    "anime": (
-        "Action", "Adventure", "Comedy", "Drama", "Fantasy", "Horror",
-        "Mahou Shoujo", "Martial Arts", "Mecha", "Music", "Mystery", "Psychological",
-        "Romance", "Science Fiction", "Slice of Life", "Sport", "Supernatural", "Thriller",
-    ),
-}
-ALL_GENRES = tuple(dict.fromkeys(name for category_genres in MEDIA_GENRES.values() for name in category_genres))
-GENRE_ALIASES = {
-    "Science Fiction": ("Science Fiction", "Sci-Fi", "Science-Fiction"),
-    "Sport": ("Sport", "Sports"),
-}
+MEDIA_CATEGORIES = {"all": "TRUE", "movies": "t.format='Movie' AND NOT t.is_anime",
+                    "series": "t.format='Series' AND NOT t.is_anime", "anime": "t.is_anime"}
+LEGACY_GENRES = {"sci-fi":"Science Fiction", "science-fiction":"Science Fiction", "sports":"Sport"}
+
+def genre_rows(connection, category, selected=None):
+    names = LEGACY_GENRES.get(selected.lower(), selected) if selected else None
+    return connection.execute(f"""
+        SELECT g.genre_id,g.genre_name FROM genre g
+        WHERE lower(btrim(g.genre_name)) NOT IN ('adult','ecchi','hentai')
+          AND (%(name)s::text IS NULL OR lower(g.genre_name)=lower(%(name)s) OR g.genre_id::text=%(name)s)
+          AND EXISTS (SELECT FROM title_genre tg JOIN title t USING (title_id)
+                      WHERE tg.genre_id=g.genre_id AND ({MEDIA_CATEGORIES[category]}))
+        ORDER BY g.genre_name,g.genre_id
+    """, {"name":names}).fetchall()
+
+def filter_genre_ids(connection, category, genre):
+    return [row["genre_id"] for row in genre_rows(connection,category,genre)] if genre else []
 
 def fail(message, status=400):
     return jsonify(error=message), status
@@ -255,8 +246,8 @@ def browse_catalog():
     if watchlist_only and user_id is None:
         return fail("Sign in to view your watchlist.", 401)
     category = request.args.get("category", "all")
-    categories = {"all": "TRUE", "movies": "t.format='Movie' AND NOT t.is_anime",
-                  "series": "t.format='Series' AND NOT t.is_anime", "anime": "t.is_anime"}
+    if category not in MEDIA_CATEGORIES:
+        return fail("Choose movies, series, anime, or all.")
     orders = {"name": "exact_title DESC, name, title_id", "new": "release_year DESC NULLS LAST, name, title_id",
               "rating": "avg_rating DESC NULLS LAST, name, title_id",
               "external": "external_score DESC NULLS LAST, name, title_id"}
@@ -267,9 +258,6 @@ def browse_catalog():
     page = max(1, min(10000, request.args.get("page", 1, type=int)))
     person_id = request.args.get("person", type=int)
     genre = request.args.get("genre") or None
-    available_genres = MEDIA_GENRES.get(category, ALL_GENRES)
-    if genre and genre not in available_genres:
-        return fail("That genre is not available for the selected media type.")
     filters = {key:request.args.get(key, type=int) for key in ("year_from","year_to","runtime_min","runtime_max")}
     if any(value is not None and not 1 <= value <= 9999 for value in filters.values()):
         return fail("Use a year or runtime between 1 and 9999.")
@@ -284,6 +272,9 @@ def browse_catalog():
     term = exact.replace("!", "!!").replace("%", "!%").replace("_", "!_")
     pattern = "%" + term + "%"
     with connect() as connection:
+        genre_ids=filter_genre_ids(connection,category,genre)
+        if genre and not genre_ids:
+            return fail("That genre is not available for the selected media type.")
         if (request.args.get("shelves") == "1" and not watchlist_only and not term and
                 person_id is None and genre is None and not has_box and not any(filters.values())):
             shelves = connection.execute(f"""
@@ -297,7 +288,7 @@ def browse_catalog():
                         SELECT g.genre_name FROM title_genre tg JOIN genre g USING (genre_id)
                         WHERE tg.title_id=t.title_id ORDER BY g.genre_name LIMIT 1
                     ) first_genre ON true
-                    WHERE ({categories.get(category, "TRUE")})
+                    WHERE ({MEDIA_CATEGORIES[category]})
                 ), ranked AS (
                     SELECT *, row_number() OVER (
                         PARTITION BY category,shelf_genre ORDER BY release_year DESC NULLS LAST,title_id
@@ -324,7 +315,7 @@ def browse_catalog():
                     w.added_at AS watch_added, COALESCE(w.updated_at,w.added_at) AS watch_updated
                 FROM title t
                 LEFT JOIN watchlist_entry w ON w.title_id=t.title_id AND w.user_id=%(user)s
-                WHERE ({categories.get(category, "TRUE")})
+                WHERE ({MEDIA_CATEGORIES[category]})
                   AND (%(year_from)s::int IS NULL OR t.release_year >= %(year_from)s)
                   AND (%(year_to)s::int IS NULL OR t.release_year <= %(year_to)s)
                   AND (%(runtime_min)s::int IS NULL OR t.runtime_min >= %(runtime_min)s)
@@ -335,8 +326,7 @@ def browse_catalog():
                   AND (%(person)s::bigint IS NULL OR EXISTS (
                       SELECT FROM credit WHERE title_id=t.title_id AND person_id=%(person)s))
                   AND (%(genre)s::text IS NULL OR EXISTS (
-                      SELECT FROM title_genre tg JOIN genre g USING (genre_id)
-                      WHERE tg.title_id=t.title_id AND g.genre_name=ANY(%(genre_names)s::text[])))
+                      SELECT FROM title_genre tg WHERE tg.title_id=t.title_id AND tg.genre_id=ANY(%(genre_ids)s::bigint[])))
                   AND (%(empty)s OR t.name ILIKE %(pattern)s ESCAPE '!'
                     OR EXISTS (
                         SELECT FROM title_genre tg JOIN genre g USING (genre_id)
@@ -356,7 +346,7 @@ def browse_catalog():
                 FROM catalog WHERE catalog.title_id=p.title_id
             ) c
         """, {"user": user_id, "watchlist": watchlist_only, "person": person_id, "status": status, "genre": genre,
-              "genre_names": list(GENRE_ALIASES.get(genre, (genre,))) if genre else [],
+              "genre_ids":genre_ids,
               "empty": not term, "exact": exact, "pattern": pattern, "has_box": has_box,
               "offset": (page - 1) * 30, **filters}).fetchone()
         dashboard = connection.execute("""
@@ -369,26 +359,24 @@ def browse_catalog():
 @app.get("/api/genres")
 def genres():
     category = request.args.get("category", "all")
-    if category == "all":
-        names = ALL_GENRES
-    elif category in MEDIA_GENRES:
-        names = MEDIA_GENRES[category]
-    else:
+    if category not in MEDIA_CATEGORIES:
         return fail("Choose movies, series, anime, or all.")
-    return jsonify([{"genre_name": name} for name in names])
+    with connect() as connection:
+        return jsonify(genre_rows(connection,category))
 
 @app.get("/api/box-office")
 def box_office_explorer():
     market = request.args.get("market", "Worldwide")
     scope = request.args.get("scope", "lifetime")
     genre = request.args.get("genre") or None
-    if genre and genre not in MEDIA_GENRES["movies"]:
-        return fail("That genre is not available for movies.")
     sources = {"lifetime":"https://www.boxofficemojo.com/title/%",
                "release":"https://www.boxofficemojo.com/releasegroup/%"}
     if scope not in sources:
         return fail("Choose lifetime or release-group grosses.")
     with connect() as connection:
+        genre_ids=filter_genre_ids(connection,"movies",genre)
+        if genre and not genre_ids:
+            return fail("That genre is not available for the selected media type.")
         rows = connection.execute("""
             WITH latest AS (
                 SELECT DISTINCT ON (b.title_id) b.title_id, t.name, t.release_year,
@@ -397,15 +385,14 @@ def box_office_explorer():
                 WHERE b.region=%(market)s AND b.currency='USD' AND b.source LIKE %(source)s
                   AND (%(year)s::int IS NULL OR t.release_year=%(year)s)
                   AND (%(genre)s::text IS NULL OR EXISTS (
-                      SELECT FROM title_genre tg JOIN genre g USING (genre_id)
-                      WHERE tg.title_id=t.title_id AND g.genre_name=ANY(%(genre_names)s::text[])))
+                      SELECT FROM title_genre tg WHERE tg.title_id=t.title_id AND tg.genre_id=ANY(%(genre_ids)s::bigint[])))
                 ORDER BY b.title_id,b.retrieved_on DESC,b.as_of_date DESC NULLS LAST,b.box_office_id DESC
             )
             SELECT *, rank() OVER (ORDER BY gross_amount DESC) AS rank
             FROM latest ORDER BY gross_amount DESC,name,title_id LIMIT 25
         """, {"market":market, "source":sources[scope], "year":request.args.get("year", type=int),
               "genre":genre,
-              "genre_names":list(GENRE_ALIASES.get(genre, (genre,))) if genre else []}).fetchall()
+              "genre_ids":genre_ids}).fetchall()
     return jsonify(rows)
 
 @app.get("/api/continue-watching")
@@ -438,13 +425,9 @@ def continue_watching():
 @app.get("/api/recommendations")
 def recommendations():
     category = request.args.get("category", "all")
-    categories = {"all": "TRUE", "movies": "t.format='Movie' AND NOT t.is_anime",
-                  "series": "t.format='Series' AND NOT t.is_anime", "anime": "t.is_anime"}
-    if category not in categories:
+    if category not in MEDIA_CATEGORIES:
         return fail("Choose movies, TV series, anime, or all.")
     genre = request.args.get("genre") or None
-    if genre and genre not in MEDIA_GENRES.get(category, ALL_GENRES):
-        return fail("That genre is not available for this media type.")
     weights = {"balanced":(.60,.30,.10),"ratings":(.85,.10,.05),"genres":(.30,.65,.05),"box_office":(.25,.10,.65)}
     priority = request.args.get("priority","balanced")
     if priority not in weights:
@@ -453,6 +436,9 @@ def recommendations():
     audience_weight, genre_weight, gross_weight = weights[priority]
     user_id = g.user["user_id"] if g.user else None
     with connect() as connection:
+        genre_ids=filter_genre_ids(connection,category,genre)
+        if genre and not genre_ids:
+            return fail("That genre is not available for the selected media type.")
         rows = connection.execute(f"""
             WITH liked AS (
                 SELECT title_id FROM review WHERE user_id=%(user)s AND rating >= 7
@@ -496,14 +482,13 @@ def recommendations():
                 LEFT JOIN similar_genres sg USING (title_id)
                 LEFT JOIN outside_scores s USING (title_id)
                 LEFT JOIN grosses b USING (title_id)
-                WHERE ({categories[category]})
+                WHERE ({MEDIA_CATEGORIES[category]})
                   AND t.status <> 'Upcoming'
                   AND (%(similar)s::bigint IS NULL OR sg.shared IS NOT NULL)
                   AND (t.avg_rating IS NOT NULL OR s.score IS NOT NULL OR b.gross_amount IS NOT NULL
                        OR m.affinity IS NOT NULL OR sg.shared IS NOT NULL OR %(genre)s::text IS NOT NULL)
                   AND (%(genre)s::text IS NULL OR EXISTS (
-                      SELECT FROM title_genre tg JOIN genre g USING (genre_id)
-                      WHERE tg.title_id=t.title_id AND g.genre_name=ANY(%(genres)s::text[])))
+                      SELECT FROM title_genre tg WHERE tg.title_id=t.title_id AND tg.genre_id=ANY(%(genre_ids)s::bigint[])))
                   AND NOT EXISTS (SELECT FROM watchlist_entry w WHERE w.user_id=%(user)s AND w.title_id=t.title_id)
                   AND NOT EXISTS (SELECT FROM review r WHERE r.user_id=%(user)s AND r.title_id=t.title_id)
                   AND NOT EXISTS (SELECT FROM recommendation_dismissal d WHERE d.user_id=%(user)s AND d.title_id=t.title_id)
@@ -515,7 +500,7 @@ def recommendations():
             ORDER BY ranked.score DESC, ranked.name, ranked.title_id
         """, {"user":user_id,"genre":genre,"similar":similar,"audience":audience_weight,
               "genre_weight":genre_weight,"gross_weight":gross_weight,
-              "genres":list(GENRE_ALIASES.get(genre, (genre,))) if genre else []}).fetchall()
+              "genre_ids":genre_ids}).fetchall()
     return jsonify(items=add_artwork(rows))
 
 @app.route("/api/recommendations/<int(signed=True):title_id>/dismiss", methods=["PUT","DELETE"])
@@ -548,11 +533,15 @@ def report_catalog_issue(title_id):
 @app.get("/api/titles/<int(signed=True):title_id>")
 def detail(title_id):
     with connect() as connection:
-        title = connection.execute("""SELECT c.*,w.status AS watch_status,w.last_episode_id
+        title = connection.execute("""SELECT c.*,w.status AS watch_status,w.last_episode_id,
+                   summary.avg_rating AS live_avg_rating, summary.review_count AS live_review_count
             FROM catalog c LEFT JOIN watchlist_entry w ON w.title_id=c.title_id AND w.user_id=%s
+            JOIN title_review_summary summary ON summary.title_id=c.title_id
             WHERE c.title_id=%s""",(g.user["user_id"] if g.user else None,title_id)).fetchone()
         if not title:
             return fail("Title not found.",404)
+        title["avg_rating"]=title.pop("live_avg_rating")
+        title["review_count"]=title.pop("live_review_count")
         episodes = connection.execute("SELECT * FROM episode WHERE title_id=%s ORDER BY season_no,episode_no",(title_id,)).fetchall()
         credits = connection.execute(
             "SELECT c.*,p.name FROM credit c JOIN person p USING(person_id) WHERE c.title_id=%s ORDER BY role_type,name",
@@ -616,22 +605,11 @@ def watchlist(title_id):
 def mark_next(title_id):
     previous_id=data().get("previous_episode_id")
     with connect() as connection:
-        episode=connection.execute("""
-            UPDATE watchlist_entry w SET last_episode_id=(
-                SELECT e.episode_id FROM episode e
-                LEFT JOIN episode last ON last.episode_id=w.last_episode_id
-                WHERE e.title_id=w.title_id AND (last.episode_id IS NULL OR
-                    (e.season_no,e.episode_no)>(last.season_no,last.episode_no))
-                ORDER BY e.season_no,e.episode_no LIMIT 1
-            )
-            WHERE w.title_id=%s AND w.user_id=%s AND w.status='Watching'
-              AND w.last_episode_id IS NOT DISTINCT FROM %s
-              AND EXISTS (SELECT FROM episode e LEFT JOIN episode last ON last.episode_id=w.last_episode_id
-                          WHERE e.title_id=w.title_id AND (last.episode_id IS NULL OR
-                              (e.season_no,e.episode_no)>(last.season_no,last.episode_no)))
-            RETURNING last_episode_id
-        """,(title_id,g.user["user_id"],integer(previous_id) if previous_id is not None else None)).fetchone()
-        if not episode:
+        episode=connection.execute(
+            "CALL advance_watch_progress(%s::bigint,%s::bigint,%s::bigint,NULL)",
+            (g.user["user_id"],title_id,integer(previous_id) if previous_id is not None else None),
+        ).fetchone()
+        if not episode["last_episode_id"]:
             return fail("No next catalog episode is available, or your progress has changed.",409)
     return jsonify(episode)
 
@@ -764,6 +742,11 @@ def administration(resource,record_id=None):
         values={column:form[column] for column in columns if column in form}
         if not values:
             return fail("Provide at least one editable field.")
+        if resource=="genres" and "genre_name" in values:
+            name=text_value(values["genre_name"],150,True)
+            if name.lower() in ("adult","ecchi","hentai"):
+                return fail("That genre is excluded from the catalog.")
+            values["genre_name"]=LEGACY_GENRES.get(name.lower(),name)
         if resource=="box-office" and "source" in values:
             parsed=urlparse(str(values["source"]))
             if parsed.scheme not in ("http","https") or not parsed.netloc:

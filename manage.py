@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from db import connect, psycopg
 from psycopg import sql
+from provider_identity import load_provider_identities
 
 parser=argparse.ArgumentParser()
 parser.add_argument("action",choices=["setup","upgrade","admin"])
@@ -53,4 +54,7 @@ with connect() as connection:
         connection.execute((root/"database/seed_external_ratings.sql").read_text(encoding="utf-8-sig"))
         connection.execute((root/"database/seed_progress_episodes.sql").read_text(encoding="utf-8-sig"))
         connection.execute((root/"database/seed_catalog_30000.sql").read_text(encoding="utf-8-sig"))
+        connection.execute((root/"database/catalog_integrity.sql").read_text(encoding="utf-8-sig"))
+        loaded, ambiguous = load_provider_identities(connection)
+        print(f"Added {loaded} provider IDs. Skipped {ambiguous} ambiguous source IDs.")
         print("Schema, application views, and seed are ready.")

@@ -4,6 +4,8 @@ All values shown as %s are bound through psycopg. Browser input is never concate
 
 ## Discover and My watchlist — Read
 
+Genre menus query `GENRE` and use `EXISTS` over `TITLE_GENRE JOIN TITLE` to find assignments for the selected media type. The catalog, recommendations, and box office resolve a submitted genre name or ID to allowed genre IDs and filter by `TITLE_GENRE.genre_id`. Setup merges known spelling variants into canonical genres after loading the seed snapshots.
+
 The browser uses `GET /api/catalog` for server-side search and 30-title pages. The query binds the search pattern and uses `EXISTS` subqueries for genres and credited people, so multiple matching credits do not repeat a title. An exact person ID powers the filmography links. The watchlist dashboard groups the signed-in user's entries by status, and selecting a status filters the page. The legacy all-title endpoint serves the admin title selector.
 
 The catalog view builds genres and counts from related tables. db.py joins it to only the signed-in user's watchlist:
@@ -62,6 +64,8 @@ UPDATE users SET username=%s,country=%s WHERE user_id=%s;
 Registration hashes passwords before insertion. Login verifies the stored hash in Python. Session data stores the user's ID. The profile query deliberately omits password_hash. A public registration cannot choose a role. Logout clears the signed session.
 
 ## Watchlist and progress — Create, Update, Delete
+
+`CALL advance_watch_progress(user_id, title_id, previous_episode_id, NULL)` locks the watchlist row with `FOR UPDATE`, checks the caller’s prior episode, finds the next listed episode, and advances progress. A conflicting request returns no new episode, which the API reports as HTTP 409.
 
 ```sql
 INSERT INTO watchlist_entry(user_id,title_id,status,last_episode_id)

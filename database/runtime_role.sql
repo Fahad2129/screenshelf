@@ -10,6 +10,7 @@ $$;
 
 GRANT USAGE ON SCHEMA screenshelf TO screenshelf_runtime;
 GRANT SELECT ON screenshelf.catalog, screenshelf.review_history TO screenshelf_runtime;
+GRANT SELECT ON screenshelf.title_review_summary, screenshelf.title_provider_identity TO screenshelf_runtime;
 GRANT SELECT ON screenshelf.admin_audit TO screenshelf_runtime;
 GRANT SELECT ON screenshelf.external_rating TO screenshelf_runtime;
 GRANT SELECT, INSERT, DELETE ON screenshelf.recommendation_dismissal TO screenshelf_runtime;
@@ -24,4 +25,5 @@ GRANT INSERT (username,email,password_hash), UPDATE (username,email,country) ON
     screenshelf.users TO screenshelf_runtime;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA screenshelf TO screenshelf_runtime;
 GRANT EXECUTE ON PROCEDURE screenshelf.add_review(bigint,bigint,integer,text) TO screenshelf_runtime;
+GRANT EXECUTE ON PROCEDURE screenshelf.advance_watch_progress(bigint,bigint,bigint) TO screenshelf_runtime;
 COMMIT;

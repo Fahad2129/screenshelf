@@ -26,79 +26,80 @@ FROM (VALUES
 WHERE NOT EXISTS (
     SELECT 1 FROM title t
     WHERE lower(btrim(t.name)) = lower(btrim(seed.name)) AND t.format = 'Series'::title_format
+      AND t.release_year = seed.release_year AND t.is_anime = seed.is_anime
 )
 ON CONFLICT (title_id) DO NOTHING;
 
 INSERT INTO title_genre (title_id, genre_id)
 SELECT title.title_id, genre.genre_id
 FROM (VALUES
-    ('Dandadan', 'Action'),
-    ('Dandadan', 'Comedy'),
-    ('Dandadan', 'Supernatural'),
-    ('Blue Box', 'Romance'),
-    ('Blue Box', 'Sports'),
-    ('Sakamoto Days', 'Action'),
-    ('Sakamoto Days', 'Comedy'),
-    ('Pluto', 'Mystery'),
-    ('Pluto', 'Science Fiction'),
-    ('Heavenly Delusion', 'Adventure'),
-    ('Heavenly Delusion', 'Mystery'),
-    ('Heavenly Delusion', 'Science Fiction'),
-    ('Cyberpunk: Edgerunners', 'Action'),
-    ('Cyberpunk: Edgerunners', 'Science Fiction'),
-    ('Spy x Family', 'Action'),
-    ('Spy x Family', 'Comedy'),
-    ('Odd Taxi', 'Mystery'),
-    ('Odd Taxi', 'Drama'),
-    ('86', 'Action'),
-    ('86', 'Drama'),
-    ('86', 'Science Fiction'),
-    ('Vivy: Fluorite Eye''s Song', 'Action'),
-    ('Vivy: Fluorite Eye''s Song', 'Science Fiction'),
-    ('Komi Can''t Communicate', 'Comedy'),
-    ('Komi Can''t Communicate', 'Romance'),
-    ('Komi Can''t Communicate', 'Slice of Life'),
-    ('Great Pretender', 'Comedy'),
-    ('Great Pretender', 'Crime'),
-    ('Re:Zero', 'Fantasy'),
-    ('Re:Zero', 'Psychological'),
-    ('KonoSuba', 'Comedy'),
-    ('KonoSuba', 'Fantasy'),
-    ('One Punch Man', 'Action'),
-    ('One Punch Man', 'Comedy'),
-    ('Yuri on Ice', 'Sports'),
-    ('Yuri on Ice', 'Drama'),
-    ('Yuri on Ice', 'Romance'),
-    ('Devilman Crybaby', 'Action'),
-    ('Devilman Crybaby', 'Horror'),
-    ('Devilman Crybaby', 'Supernatural')
-) AS mapping(name, genre_name)
-JOIN title ON lower(btrim(title.name)) = lower(btrim(mapping.name)) AND title.format = 'Series'::title_format
+    (-20201, 'Action'),
+    (-20201, 'Comedy'),
+    (-20201, 'Supernatural'),
+    (-20202, 'Romance'),
+    (-20202, 'Sports'),
+    (-20203, 'Action'),
+    (-20203, 'Comedy'),
+    (-20204, 'Mystery'),
+    (-20204, 'Science Fiction'),
+    (-20205, 'Adventure'),
+    (-20205, 'Mystery'),
+    (-20205, 'Science Fiction'),
+    (-20206, 'Action'),
+    (-20206, 'Science Fiction'),
+    (-20207, 'Action'),
+    (-20207, 'Comedy'),
+    (-20208, 'Mystery'),
+    (-20208, 'Drama'),
+    (-20209, 'Action'),
+    (-20209, 'Drama'),
+    (-20209, 'Science Fiction'),
+    (-20210, 'Action'),
+    (-20210, 'Science Fiction'),
+    (-20211, 'Comedy'),
+    (-20211, 'Romance'),
+    (-20211, 'Slice of Life'),
+    (-20212, 'Comedy'),
+    (-20212, 'Crime'),
+    (-20213, 'Fantasy'),
+    (-20213, 'Psychological'),
+    (-20214, 'Comedy'),
+    (-20214, 'Fantasy'),
+    (-20215, 'Action'),
+    (-20215, 'Comedy'),
+    (-20216, 'Sports'),
+    (-20216, 'Drama'),
+    (-20216, 'Romance'),
+    (-20217, 'Action'),
+    (-20217, 'Horror'),
+    (-20217, 'Supernatural')
+) AS mapping(title_id, genre_name)
+JOIN title USING (title_id)
 JOIN genre ON genre.genre_name = mapping.genre_name
 ON CONFLICT DO NOTHING;
 
 INSERT INTO episode (episode_id, title_id, season_no, episode_no, name)
 SELECT episode_seed.episode_id, title.title_id, episode_seed.season_no, episode_seed.episode_no, episode_seed.episode_name
 FROM (VALUES
-    (-23101, 'Dandadan', 1, 1, 'Pilot'),
-    (-23102, 'Blue Box', 1, 1, 'Pilot'),
-    (-23103, 'Sakamoto Days', 1, 1, 'Pilot'),
-    (-23104, 'Pluto', 1, 1, 'Pilot'),
-    (-23105, 'Heavenly Delusion', 1, 1, 'Pilot'),
-    (-23106, 'Cyberpunk: Edgerunners', 1, 1, 'Pilot'),
-    (-23107, 'Spy x Family', 1, 1, 'Pilot'),
-    (-23108, 'Odd Taxi', 1, 1, 'Pilot'),
-    (-23109, '86', 1, 1, 'Pilot'),
-    (-23110, 'Vivy: Fluorite Eye''s Song', 1, 1, 'Pilot'),
-    (-23111, 'Komi Can''t Communicate', 1, 1, 'Pilot'),
-    (-23112, 'Great Pretender', 1, 1, 'Pilot'),
-    (-23113, 'Re:Zero', 1, 1, 'Pilot'),
-    (-23114, 'KonoSuba', 1, 1, 'Pilot'),
-    (-23115, 'One Punch Man', 1, 1, 'Pilot'),
-    (-23116, 'Yuri on Ice', 1, 1, 'Pilot'),
-    (-23117, 'Devilman Crybaby', 1, 1, 'Pilot')
-) AS episode_seed(episode_id, title_name, season_no, episode_no, episode_name)
-JOIN title ON lower(btrim(title.name)) = lower(btrim(episode_seed.title_name)) AND title.format = 'Series'::title_format
+    (-23101, -20201, 1, 1, 'Pilot'),
+    (-23102, -20202, 1, 1, 'Pilot'),
+    (-23103, -20203, 1, 1, 'Pilot'),
+    (-23104, -20204, 1, 1, 'Pilot'),
+    (-23105, -20205, 1, 1, 'Pilot'),
+    (-23106, -20206, 1, 1, 'Pilot'),
+    (-23107, -20207, 1, 1, 'Pilot'),
+    (-23108, -20208, 1, 1, 'Pilot'),
+    (-23109, -20209, 1, 1, 'Pilot'),
+    (-23110, -20210, 1, 1, 'Pilot'),
+    (-23111, -20211, 1, 1, 'Pilot'),
+    (-23112, -20212, 1, 1, 'Pilot'),
+    (-23113, -20213, 1, 1, 'Pilot'),
+    (-23114, -20214, 1, 1, 'Pilot'),
+    (-23115, -20215, 1, 1, 'Pilot'),
+    (-23116, -20216, 1, 1, 'Pilot'),
+    (-23117, -20217, 1, 1, 'Pilot')
+) AS episode_seed(episode_id, title_id, season_no, episode_no, episode_name)
+JOIN title USING (title_id)
 ON CONFLICT (title_id, season_no, episode_no) DO NOTHING;
 
 COMMIT;

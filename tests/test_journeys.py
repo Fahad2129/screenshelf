@@ -19,13 +19,15 @@ class GenreOptions(unittest.TestCase):
         movies=names("movies")
         series=names("series")
         anime=names("anime")
-        self.assertIn("Biography",movies)
-        self.assertNotIn("Ecchi",movies)
-        self.assertIn("Soap Opera",series)
-        self.assertNotIn("Soap Opera",movies)
-        self.assertNotIn("Ecchi",series)
-        self.assertNotIn("Ecchi",anime)
-        self.assertNotIn("Animation",anime)
+        self.assertIn("Action",movies & series & anime)
+        self.assertFalse({"Adult","Ecchi","Hentai"} & (movies | series | anime))
+        self.assertTrue({"Sci-Fi","Science-Fiction","Sports"}.isdisjoint(movies | series | anime))
+        source=client.get("/api/genres?category=movies").get_json()
+        genre_id=next(row["genre_id"] for row in source if row["genre_name"]=="Science Fiction")
+        names_by_id=client.get(f"/api/catalog?category=movies&genre={genre_id}").get_json()["total"]
+        names_by_alias=client.get("/api/catalog?category=movies&genre=Sci-Fi").get_json()["total"]
+        self.assertGreater(names_by_id,0)
+        self.assertEqual(names_by_id,names_by_alias)
         self.assertEqual(client.get("/api/genres?category=unknown").status_code,400)
         self.assertEqual(client.get("/api/catalog?category=movies&genre=Ecchi").status_code,400)
         self.assertEqual(client.get("/api/catalog?category=anime&genre=Ecchi").status_code,400)
@@ -153,6 +155,8 @@ class Journeys(unittest.TestCase):
         genre=send("admin/genres","POST",{"genre_name":"Test Genre"}).get_json()["genre_id"]
         person=send("admin/people","POST",{"name":"Test Person"}).get_json()["person_id"]
         self.assertEqual(send("admin/title-genres/"+str(title),"PUT",{"genre_ids":[genre]}).status_code,200)
+        self.assertIn(genre,[row["genre_id"] for row in send("genres?category=movies").get_json()])
+        self.assertNotIn(genre,[row["genre_id"] for row in send("genres?category=series").get_json()])
         credit=send("admin/credits","POST",{"title_id":title,"person_id":person,"role_type":"Director"}).get_json()["credit_id"]
         box=send("admin/box-office","POST",{"title_id":title,"region":"Test","gross_amount":100,"currency":"USD","source":"https://example.com/source"}).get_json()["box_office_id"]
         self.assertEqual(send("admin/box-office/"+str(box),"PATCH",{"gross_amount":200}).status_code,200)
