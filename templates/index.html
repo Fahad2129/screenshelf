@@ -111,7 +111,10 @@
 <div id="review-history" hidden></div>
 <div id="admin-workspace" hidden>
 <div class="toolbar"><label>Manage <select id="admin-resource"><option value="titles">Titles</option><option value="episodes">Episodes</option><option value="genres">Genres</option><option value="people">People</option><option value="credits">Credits</option><option value="box-office">Box office</option><option value="users">Users</option><option value="reviews">Review moderation</option><option value="audit">Change history</option><option value="quality">Catalog quality</option></select></label><button id="admin-add" class="gold">Add record</button></div>
-<label id="quality-filter" hidden>Check <select id="quality-check"><option value="reports">Open reports</option><option value="posters">Missing poster links</option><option value="duplicates">Possible duplicates</option><option value="ratings">Missing external ratings</option><option value="episodes">Limited episode metadata</option></select></label><div class="table-wrap"><table><thead id="admin-head"></thead><tbody id="admin-rows"></tbody></table></div>
+<label id="quality-filter" hidden>Check <select id="quality-check"><option value="reports">Open reports</option><option value="posters">Missing poster links</option><option value="duplicates">Possible duplicates</option><option value="ratings">Missing external ratings</option><option value="episodes">Limited episode metadata</option></select></label>
+<form class="toolbar" id="admin-search"><label>Search records <input id="admin-query" type="search" maxlength="120"></label><button type="submit">Search</button></form>
+<div class="table-wrap" id="admin-table"><table><thead id="admin-head"></thead><tbody id="admin-rows"></tbody></table></div>
+<div class="toolbar" id="admin-pages" hidden><button id="admin-prev" type="button">Previous</button><span id="admin-page"></span><button id="admin-next" type="button">Next</button></div>
 </div>
 </section>
 <footer><span class="brand">ScreenShelf</span><span>Episode data from <a href="https://www.tvmaze.com/">TVmaze</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA</a><br>Original promotional artwork credited on title pages.</span></footer>

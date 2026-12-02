@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-const state = {user:null, csrf:"", titles:[], view:"home", filter:"all", active:null, detail:null, accountMode:"login", adminRows:[]};
+const state = {user:null, csrf:"", titles:[], view:"home", filter:"all", active:null, detail:null, accountMode:"login"};
 const cards = new Map();
 let detailRequest;
 let toastTimer;
@@ -10,6 +10,7 @@ let pendingSave;
 const watchUpdates=new Set();
 let viewRequest=0;
 let adminRequest=0;
+let adminPage=1, adminQuery="", adminController;
 const motion = {duration:240,ease:[.22,1,.36,1]};
 const animations=new Map();
 const enter=[{opacity:.65,transform:"translateY(6px)"},{opacity:1,transform:"none"}];
@@ -1624,102 +1625,179 @@ function labelFor(name){return labels[name]||name.replaceAll("_"," ").replace(/^
 async function loadAdmin() {
     const name=$("admin-resource").value,definition=resources[name];
     const request=++adminRequest;
+    adminController?.abort();
+    adminController=new AbortController();
+    const signal=adminController.signal;
+    const current=()=>request===adminRequest&&state.view==="admin";
+    $("admin-head").replaceChildren();
+    $("admin-rows").replaceChildren();
+    $("admin-pages").hidden=true;
+    const browseOnly=name==="audit"||name==="quality";
     $("quality-filter").hidden=name!=="quality";
-    if(name==="quality") {
-        $("admin-add").hidden=true;
-        const records=await api("admin/catalog-quality?"+new URLSearchParams({check:$("quality-check").value}));
-        if(request!==adminRequest||state.view!=="admin") return;
-        $("result-count").textContent=records.length+" results"+(records.length===100?" shown":"");
-        const header=el("tr");
-        for(const label of ["Title","Issue","Details","Action"]) header.append(el("th",label));
-        $("admin-head").replaceChildren(header);
-        $("admin-rows").replaceChildren(...records.map(record=>{
-            const row=el("tr");
-            const name=el("td");
-            name.append(button(record.name,()=>busy(name.firstChild,async()=>{
-                const detail=await api("titles/"+record.title_id);
-                await showDetails(detail.title,detail);
-            }),"text-button"));
-            const actions=el("td");
-            if(record.issue_id) {
-                const resolve=button("Resolve",()=>busy(resolve,async()=>{
-                    await api("admin/catalog-quality/"+record.issue_id,"PATCH");
-                    await loadAdmin();
-                    notify("Report resolved.");
-                }),"outline");
-                actions.append(resolve);
-            }
-            row.append(name,el("td",record.kind),el("td",record.description||""),actions);
-            return row;
-        }));
-        return;
-    }
-    if(name==="audit") {
-        $("admin-add").hidden=true;
-        const records=await api("admin/audit");
-        if(request!==adminRequest||state.view!=="admin") return;
-        $("result-count").textContent=records.length+" recent changes";
-        const header=el("tr");
-        for(const label of ["Time","Administrator","Record","Operation","Changed fields"]) header.append(el("th",label));
-        $("admin-head").replaceChildren(header);
-        $("admin-rows").replaceChildren(...records.map(record=>{
-            const row=el("tr");
-            const key=Object.entries(record.record_key).map(([label,value])=>labelFor(label)+" "+value).join(", ");
-            for(const value of [new Date(record.occurred_at).toLocaleString(),record.username||("Account #"+record.actor_id),
-                labelFor(record.resource)+" · "+key,record.action,record.changed_fields.map(labelFor).join(", ")]) {
-                row.append(el("td",value||"—"));
-            }
-            return row;
-        }));
-        return;
-    }
-    const [records,titles]=await Promise.all([api("admin/"+name),api("titles")]);
-    if(request!==adminRequest||state.view!=="admin") return;
-    state.titles=titles;
-    state.adminRows=records;
-    $("admin-add").hidden=["users","reviews"].includes(name);
-    $("result-count").textContent=state.adminRows.length+" records";
-    const header=el("tr");
-    for(const column of definition.display)header.append(el("th",labelFor(column)));
-    header.append(el("th","Actions"));
-    $("admin-head").replaceChildren(header);
-    const rows=[];
-    for(const record of state.adminRows) {
-        const row=el("tr");
-        for(const column of definition.display) {
-            let value=record[column]??"—";
-            if(column==="title_id")value=state.titles.find(t=>t.title_id===value)?.name||value;
-            row.append(el("td",String(value)));
+    $("admin-search").hidden=browseOnly;
+    $("admin-add").hidden=browseOnly||["users","reviews"].includes(name);
+    $("result-count").textContent="Loading records…";
+    $("admin-table").setAttribute("aria-busy","true");
+    try {
+        if(name==="quality") {
+            $("admin-add").hidden=true;
+            const records=await api("admin/catalog-quality?"+new URLSearchParams({check:$("quality-check").value}),"GET",undefined,signal);
+            if(!current()) return;
+            $("result-count").textContent=records.length+" results"+(records.length===100?" shown":"");
+            const header=el("tr");
+            for(const label of ["Title","Issue","Details","Action"]) header.append(el("th",label));
+            $("admin-head").replaceChildren(header);
+            $("admin-rows").replaceChildren(...records.map(record=>{
+                const row=el("tr");
+                const name=el("td");
+                name.append(button(record.name,()=>busy(name.firstChild,async()=>{
+                    const detail=await api("titles/"+record.title_id);
+                    await showDetails(detail.title,detail);
+                }),"text-button"));
+                const actions=el("td");
+                if(record.issue_id) {
+                    const resolve=button("Resolve",()=>busy(resolve,async()=>{
+                        await api("admin/catalog-quality/"+record.issue_id,"PATCH");
+                        await loadAdmin();
+                        notify("Report resolved.");
+                    }),"outline");
+                    actions.append(resolve);
+                }
+                row.append(name,el("td",record.kind),el("td",record.description||""),actions);
+                return row;
+            }));
+            return;
         }
-        const actions=el("td","","table-actions");
-        if(name!=="reviews")actions.append(button("Edit",()=>editRecord(record),"text-button"));
-        if(name==="titles")actions.append(button("Genres",()=>editGenres(record),"text-button"));
-        if(name!=="users"||record.role!=="Admin") actions.append(button("Remove",async event=>{
-            if(!await confirmRemoval("Remove this "+name.replace(/s$/,"")+" record? Related records may also be removed."))return;
-            await busy(event.currentTarget,async()=>{
-                await api("admin/"+name+"/"+record[definition.key],"DELETE");
-                await refreshCatalog();await loadAdmin();notify("Record removed.");
-            });
-        },"text-button danger"));
-        row.append(actions);rows.push(row);
+        if(name==="audit") {
+            const records=await api("admin/audit","GET",undefined,signal);
+            if(!current()) return;
+            $("result-count").textContent=records.length+" recent changes";
+            const header=el("tr");
+            for(const label of ["Time","Administrator","Record","Operation","Changed fields"]) header.append(el("th",label));
+            $("admin-head").replaceChildren(header);
+            $("admin-rows").replaceChildren(...records.map(record=>{
+                const row=el("tr");
+                const key=Object.entries(record.record_key).map(([label,value])=>labelFor(label)+" "+value).join(", ");
+                for(const value of [new Date(record.occurred_at).toLocaleString(),record.username||("Account #"+record.actor_id),
+                    labelFor(record.resource)+" · "+key,record.action,record.changed_fields.map(labelFor).join(", ")]) {
+                    row.append(el("td",value||"—"));
+                }
+                return row;
+            }));
+            return;
+        }
+        const params=new URLSearchParams({page:adminPage,q:adminQuery});
+        const {records,has_more}=await api("admin/"+name+"?"+params,"GET",undefined,signal);
+        if(!current()) return;
+        if(!records.length&&adminPage>1) {adminPage--;return loadAdmin();}
+        $("result-count").textContent=records.length?records.length+" records on this page":"No matching records";
+        $("admin-pages").hidden=adminPage===1&&!has_more;
+        $("admin-prev").disabled=adminPage===1;
+        $("admin-next").disabled=!has_more;
+        $("admin-page").textContent="Page "+adminPage;
+        const header=el("tr");
+        for(const column of definition.display)header.append(el("th",labelFor(column)));
+        header.append(el("th","Actions"));
+        $("admin-head").replaceChildren(header);
+        const rows=[];
+        for(const record of records) {
+            const row=el("tr");
+            for(const column of definition.display) {
+                let value=record[column]??"—";
+                if(column==="title_id")value=record.title_name||value;
+                if(column==="person_id")value=record.person_name||value;
+                row.append(el("td",String(value)));
+            }
+            const actions=el("td","","table-actions");
+            if(name!=="reviews")actions.append(button("Edit",()=>editRecord(record),"text-button"));
+            if(name==="titles")actions.append(button("Genres",()=>editGenres(record),"text-button"));
+            if(name!=="users"||record.role!=="Admin") actions.append(button("Remove",async event=>{
+                const control=event.currentTarget;
+                if(!await confirmRemoval("Remove this "+name.replace(/s$/,"")+" record? Related records may also be removed."))return;
+                await busy(control,async()=>{
+                    await api("admin/"+name+"/"+record[definition.key],"DELETE");
+                    notify("Record removed.");
+                    if(state.view==="admin") await loadAdmin();
+                });
+            },"text-button danger"));
+            row.append(actions);rows.push(row);
+        }
+        $("admin-rows").replaceChildren(...rows);
+    } catch(error) {
+        if(current()&&!signal.aborted) {
+            $("result-count").textContent="Records unavailable";
+            notify(error.message);
+        }
+    } finally {
+        if(request===adminRequest) $("admin-table").removeAttribute("aria-busy");
     }
-    $("admin-rows").replaceChildren(...rows);
 }
-$("admin-resource").onchange=()=>loadAdmin().catch(error=>notify(error.message));
-$("quality-check").onchange=$("admin-resource").onchange;
+$("admin-resource").onchange=()=>{
+    adminPage=1;
+    adminQuery=$("admin-query").value="";
+    loadAdmin();
+};
+$("quality-check").onchange=()=>loadAdmin();
+$("admin-search").onsubmit=event=>{
+    event.preventDefault();
+    adminQuery=$("admin-query").value.trim();
+    adminPage=1;
+    loadAdmin();
+};
+$("admin-prev").onclick=()=>{adminPage--;loadAdmin();};
+$("admin-next").onclick=()=>{adminPage++;loadAdmin();};
 $("admin-add").onclick=()=>editRecord();
+function referenceField(form,name,type,record,required,resource) {
+    const person=type==="person";
+    const key=person?"person_id":"title_id";
+    const search=field(form,"Find "+labelFor(name).toLowerCase(),"","search");
+    search.removeAttribute("name");
+    const selected=record?.[key];
+    const initial=selected==null?["","Choose a match"]:[selected,record[person?"person_name":"title_name"]||String(selected)];
+    const select=field(form,labelFor(name),name,"text",initial[0],[initial]);
+    select.required=required;
+    const status=el("small","Enter a name to find matching records.");
+    status.setAttribute("role","status");
+    select.after(status);
+    let timer, controller;
+    search.oninput=()=>{
+        clearTimeout(timer);
+        controller?.abort();
+        const q=search.value.trim();
+        status.textContent=q?"Searching…":"Enter a name to find matching records.";
+        if(!q) return;
+        timer=setTimeout(async()=>{
+            controller=new AbortController();
+            const {signal}=controller;
+            const params=new URLSearchParams({page:1,lookup:1,q});
+            if(type==="movie") params.set("format","Movie");
+            if(resource==="episodes") params.set("format","Series");
+            try {
+                const {records,has_more}=await api("admin/"+(person?"people":"titles")+"?"+params,"GET",undefined,signal);
+                if(signal.aborted||!select.isConnected||!$("editor").open) return;
+                const chosen=select.selectedOptions[0];
+                const retained=chosen?.value?chosen:new Option("Choose a match","");
+                select.replaceChildren(retained,...records.filter(row=>String(row[key])!==retained.value)
+                    .map(row=>new Option(row.name+" (#"+row[key]+")",row[key])));
+                select.value=retained.value;
+                status.textContent=records.length?(has_more?"Showing 25 matches. Narrow your search for more specific results.":"Choose a match."):"No matches.";
+            } catch(error) {
+                if(!signal.aborted) status.textContent=error.message;
+            }
+        },250);
+    };
+}
 async function editRecord(record) {
     const resource=$("admin-resource").value,definition=resources[resource],form=$("editor-form");
     $("editor-heading").textContent=(record?"Edit ":"Add ")+resource.replace(/s$/,"").replace("-"," ");
     form.replaceChildren();
-    let people=[];
-    try {if(resource==="credits")people=await api("admin/people");}
-    catch(error){notify(error.message);return;}
     for(const [name,type] of Object.entries(definition.fields)) {
+        if(["title","movie","person"].includes(type)) {
+            referenceField(form,name,type,record,definition.required.includes(name),resource);
+            continue;
+        }
         let options;
         if(Array.isArray(type))options=type.map(value=>[value,value]);
-        if(type==="title"||type==="movie")options=state.titles.filter(t=>type!=="movie"||t.format==="Movie").map(t=>[t.title_id,t.name]);
-        if(type==="person")options=people.map(p=>[p.person_id,p.name]);
         const input=field(form,labelFor(name),name,options?"text":type,record?.[name]??(name==="currency"?"USD":options?.[0]?.[0]??""),options);
         input.required=definition.required.includes(name);
         if(type==="checkbox")input.checked=Boolean(record?.[name]);
@@ -1737,7 +1815,8 @@ async function editRecord(record) {
         }
         try {
             await api("admin/"+resource+(record?"/"+record[definition.key]:""),record?"PATCH":"POST",values);
-            await refreshCatalog();await loadAdmin();await closeDialog($("editor"));notify("Record saved.");
+            await closeDialog($("editor"));notify("Record saved.");
+            if(state.view==="admin") await loadAdmin();
         }catch(problem){error.textContent=problem.message;}
         finally{setPending(submit,false);}
     };
@@ -1745,19 +1824,21 @@ async function editRecord(record) {
 }
 async function editGenres(record) {
     try {
-        const genres=await api("admin/genres"),title=state.titles.find(t=>t.title_id===record.title_id),form=$("editor-form");
-        $("editor-heading").textContent="Genres for "+title.name;form.replaceChildren();
+        const request=adminRequest;
+        const genres=await api("admin/title-genres/"+record.title_id),form=$("editor-form");
+        if(request!==adminRequest||state.view!=="admin"||$("editor").open) return;
+        $("editor-heading").textContent="Genres for "+record.name;form.replaceChildren();
         for(const genre of genres) {
             const input=field(form,genre.genre_name,"genre_ids","checkbox",genre.genre_id);
-            input.checked=title.genres.includes(genre.genre_name);
+            input.checked=genre.assigned;
         }
         const {error,submit}=formFooter(form,"Save genres");
         form.onsubmit=async event=>{
             event.preventDefault();setPending(submit,true);
             try {
                 const genre_ids=new FormData(form).getAll("genre_ids").map(Number);
-                await api("admin/title-genres/"+title.title_id,"PUT",{genre_ids});
-                await refreshCatalog();await closeDialog($("editor"));notify("Genres updated.");
+                await api("admin/title-genres/"+record.title_id,"PUT",{genre_ids});
+                await closeDialog($("editor"));notify("Genres updated.");
             }catch(problem){error.textContent=problem.message;}
             finally{setPending(submit,false);}
         };

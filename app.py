@@ -679,10 +679,47 @@ def administration(resource,record_id=None):
     from psycopg import sql
     with connect() as connection:
         if request.method=="GET":
-            fields=sql.SQL("*")
+            fields=sql.SQL("r.*")
             if resource=="users":
                 fields=sql.SQL("user_id,username,email,country,role,joined_at")
-            rows=connection.execute(sql.SQL("SELECT {} FROM {} ORDER BY {}").format(fields,sql.Identifier(table),sql.Identifier(key))).fetchall()
+            page = max(1, min(request.args.get("page", 1, type=int), 10000))
+            query = request.args.get("q", "").strip()[:120]
+            conditions, parameters = [], []
+            searchable = {"titles":"name","people":"name","genres":"genre_name",
+                          "episodes":"name","users":"email","reviews":"comment",
+                          "credits":"role_type","box-office":"region"}
+            if query:
+                conditions.append(sql.SQL("strpos(lower(r.{}), lower(%s)) > 0").format(
+                    sql.Identifier(searchable[resource])))
+                parameters.append(query)
+            if resource=="titles" and request.args.get("format") in ("Movie","Series"):
+                conditions.append(sql.SQL("r.format = %s"))
+                parameters.append(request.args["format"])
+            lookup = request.args.get("lookup") == "1" and resource in ("titles","people")
+            if lookup:
+                fields = sql.SQL("r.{}, r.name").format(sql.Identifier(key))
+            elif resource in ("episodes","credits","box-office","reviews"):
+                fields = sql.SQL("r.*, t.name AS title_name")
+                if resource=="credits":
+                    fields += sql.SQL(", p.name AS person_name")
+            source = sql.SQL("{} AS r").format(sql.Identifier(table))
+            if not lookup and resource in ("episodes","credits","box-office","reviews"):
+                source += sql.SQL(" LEFT JOIN title t ON t.title_id=r.title_id")
+                if query:
+                    conditions[0] = sql.SQL("({} OR strpos(lower(t.name), lower(%s)) > 0)").format(conditions[0])
+                    parameters.append(query)
+            if resource=="credits":
+                source += sql.SQL(" LEFT JOIN person p ON p.person_id=r.person_id")
+                if query:
+                    conditions[0] = sql.SQL("({} OR strpos(lower(p.name), lower(%s)) > 0)").format(conditions[0])
+                    parameters.append(query)
+            where = sql.SQL(" WHERE ") + sql.SQL(" AND ").join(conditions) if conditions else sql.SQL("")
+            size = 25 if lookup else 50
+            rows=connection.execute(sql.SQL("SELECT {} FROM {}{} ORDER BY r.{} DESC LIMIT %s OFFSET %s").format(
+                fields,source,where,sql.Identifier(key)),[*parameters,size+1,(page-1)*size]).fetchall()
+            if "page" in request.args:
+                return jsonify(records=rows[:size],has_more=len(rows)>size)
+            rows = rows[:size]
             return jsonify(rows)
         connection.execute("SELECT set_config('screenshelf.admin_id', %s, true)",(str(g.user["user_id"]),))
         if request.method=="DELETE":
@@ -727,6 +764,16 @@ def administration(resource,record_id=None):
             if not row:
                 return fail("Record not found.",404)
     return jsonify(row)
+
+@app.get("/api/admin/title-genres/<int(signed=True):title_id>")
+@admin
+def title_genres(title_id):
+    with connect() as connection:
+        return jsonify(connection.execute("""
+            SELECT g.genre_id,g.genre_name,tg.title_id IS NOT NULL AS assigned
+            FROM genre g LEFT JOIN title_genre tg ON tg.genre_id=g.genre_id AND tg.title_id=%s
+            ORDER BY g.genre_name
+        """,(title_id,)).fetchall())
 
 @app.put("/api/admin/title-genres/<int(signed=True):title_id>")
 @admin
