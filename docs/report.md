@@ -43,7 +43,7 @@ A Completed status records the member's choice. Episode counts in the seed are p
 
 ## 3. Data model and entity count
 
-The physical database has sixteen tables. Eight main entities are USERS, TITLE, EPISODE, GENRE, PERSON, REVIEW, WATCHLIST_ENTRY, and BOX_OFFICE. CREDIT is an associative entity with attributes. TITLE_GENRE is a junction table. ADMIN_AUDIT records administrative changes, and AUTH_THROTTLE stores short-lived authentication request counts. EXTERNAL_RATING stores one sourced score per title and provider with its retrieval date. ScreenShelf's review average is calculated from its members' reviews. RECOMMENDATION_DISMISSAL stores per-user exclusions. CATALOG_ISSUE records reported metadata problems and when administrators resolve them.
+The merged schema has twenty physical tables: ten in schema.sql, nine in application.sql, and one in catalog_integrity.sql. The eight main entities are USERS, TITLE, EPISODE, GENRE, PERSON, REVIEW, WATCHLIST_ENTRY, and BOX_OFFICE. CREDIT, TITLE_GENRE, and versioned TITLE_NEIGHBORS associate existing entities. The seven operational or serving tables are ADMIN_AUDIT, AUTH_THROTTLE, RECOMMENDATION_DISMISSAL, CATALOG_ISSUE, INTERACTION_EVENT, RECOMMENDER_MODEL_STATE, and USER_RECOMMENDATIONS. EXTERNAL_RATING and TITLE_PROVIDER_IDENTITY store external rating snapshots and provider identifiers. ScreenShelf's review average is calculated from its members' reviews.
 
 The course requirement says 6–8 entities. Counting eight main entities satisfies one interpretation, while counting CREDIT as an entity gives nine, matching the original draft. This interpretation requires instructor confirmation. The implementation preserves the documented credits and genre requirements and explicitly records this open issue.
 
@@ -51,7 +51,7 @@ See schema.md for the updated Crow's Foot ERD, full relational schema, attribute
 
 ## 4. Database design and implementation
 
-PostgreSQL 18 stores all application records. The schema is created by database/schema.sql, the two views by database/application.sql, and the reproducible public catalog by database/seed.sql. The upgrade adds views without replacing existing records.
+PostgreSQL stores all application records. The base schema is created by database/schema.sql; database/application.sql adds application tables and views; database/catalog_integrity.sql adds the live review-summary view, provider identity table, and integrity procedure. Seed scripts populate the reproducible public catalog.
 
 ### Normalization
 

@@ -10,6 +10,11 @@ erDiagram
     TITLE ||--o{ REVIEW : receives
     USERS ||--o{ WATCHLIST_ENTRY : tracks
     TITLE ||--o{ WATCHLIST_ENTRY : appears_in
+    USERS ||--o{ INTERACTION_EVENT : generates
+    TITLE ||--o{ INTERACTION_EVENT : event_for
+    USERS ||--o| USER_RECOMMENDATIONS : caches
+    TITLE ||--o{ TITLE_NEIGHBORS : source
+    TITLE ||--o{ TITLE_NEIGHBORS : neighbor
     TITLE ||--o{ EPISODE : has
     EPISODE o|--o{ WATCHLIST_ENTRY : last_watched
     TITLE ||--o{ TITLE_GENRE : categorized
@@ -143,6 +148,34 @@ erDiagram
         timestamptz reported_at
         timestamptz resolved_at
     }
+    INTERACTION_EVENT {
+        bigint id PK
+        bigint user_id FK
+        bigint title_id FK
+        text event_type
+        timestamptz created_at
+    }
+    RECOMMENDER_MODEL_STATE {
+        boolean singleton PK
+        text model_version
+        timestamptz trained_at
+        jsonb params
+        integer title_count
+    }
+    TITLE_NEIGHBORS {
+        text model_version PK
+        bigint title_id PK,FK
+        bigint neighbor_id PK,FK
+        smallint rank
+        real score
+    }
+    USER_RECOMMENDATIONS {
+        bigint user_id PK,FK
+        jsonb payload
+        bigint based_on_event_id
+        text model_version
+        timestamptz computed_at
+    }
 ```
 
 ## Participation and cardinality
@@ -154,6 +187,11 @@ Every episode belongs to exactly one series. A title may have zero episodes. Mov
 Each credit belongs to one title and one person. A title and a person can each have zero or many credits. Each title-genre row belongs to exactly one title and one genre; either parent can have zero assignments.
 
 Each box office record belongs to exactly one movie. A title may have zero records. Series cannot have box office records.
+
+An interaction event belongs to exactly one user and title; either parent can have
+zero or many events. A member can have zero or one cached recommendation payload.
+Each title-neighbor row refers to one source title and one neighbor title. The
+single-row model state is independent of member and catalog ownership.
 
 ## Relational schema
 
@@ -177,6 +215,10 @@ PK identifies the primary key. FK identifies foreign keys. Nullable fields are m
 | TITLE_PROVIDER_IDENTITY | (provider, provider_title_id) composite PK, title_id FK. UNIQUE (title_id, provider) |
 | RECOMMENDATION_DISMISSAL | (user_id FK, title_id FK) composite PK |
 | CATALOG_ISSUE | issue_id PK, title_id FK, user_id FK?, kind, description, reported_at, resolved_at? |
+| INTERACTION_EVENT | id PK, user_id FK, title_id FK, event_type, created_at |
+| RECOMMENDER_MODEL_STATE | singleton PK, model_version, trained_at, params, title_count |
+| TITLE_NEIGHBORS | (model_version, title_id FK, neighbor_id FK) composite PK, rank, score |
+| USER_RECOMMENDATIONS | user_id PK/FK, payload, based_on_event_id, model_version, computed_at |
 
 Additional unique keys are lower(username), lower(email), genre_name, TITLE(title_id, format), EPISODE(title_id, episode_id), EPISODE(title_id, season_no, episode_no), REVIEW(user_id, title_id), WATCHLIST_ENTRY(user_id, title_id), CREDIT(title_id, person_id, role_type, character_name), and BOX_OFFICE(title_id, region, currency, as_of_date, source). The last two treat NULLs as equal for duplicate detection.
 
@@ -184,4 +226,4 @@ The generated eligibility columns and aggregate cache are explained in report.md
 
 ## Instructor clarification
 
-There are eight main entities and sixteen physical tables. The other relations cover associations, supplemental catalog data, and operational records. Confirm how supplemental, associative, and operational tables count toward the course's 6–8 entity limit.
+There are eight main entities, three associative tables, seven operational or serving tables, and two tables for external ratings and provider identities, for twenty physical tables. This count is verified from ten CREATE TABLE statements in database/schema.sql, nine in database/application.sql, and one in database/catalog_integrity.sql. CREDIT is an associative entity carrying role and character attributes; TITLE_NEIGHBORS records a versioned relationship between titles. INTERACTION_EVENT records member changes, opens, and neutral impressions. RECOMMENDER_MODEL_STATE identifies the active offline model, and USER_RECOMMENDATIONS stores a member's compact result cache. TITLE_PROVIDER_IDENTITY maps provider identifiers; RECOMMENDATION_DISMISSAL and CATALOG_ISSUE store member actions. The audit retains actor IDs even when an account is deleted. AUTH_THROTTLE uses keyed hashes for short-lived request counters. Confirm how supplemental, associative, and operational tables count toward the course's 6–8 entity limit.

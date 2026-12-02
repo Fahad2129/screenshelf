@@ -1,12 +1,19 @@
 """Integration test against a disposable database. Creates no persistent test users."""
 import os
+import json
 import secrets
 import sys
 import unittest
 from pathlib import Path
+local_hosts={"127.0.0.1","localhost","::1"}
+if (os.getenv("DATABASE_URL") or os.getenv("ALLOW_LOCAL_DB_TESTS") != "1"
+        or (os.getenv("PGHOST") or "127.0.0.1") not in local_hosts
+        or (os.getenv("PGHOSTADDR") and os.getenv("PGHOSTADDR") not in local_hosts)):
+    raise RuntimeError("Integration tests require ALLOW_LOCAL_DB_TESTS=1, no DATABASE_URL, and a loopback PGHOST.")
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from app import app
 from db import connect
+from recommendation_model import SIGNALS_SQL
 
 class GenreOptions(unittest.TestCase):
     def test_genre_options_are_scoped_to_media_type(self):
@@ -53,12 +60,35 @@ class Journeys(unittest.TestCase):
         cls.other="other@screenshelf.test"
         with connect() as connection:
             connection.execute("DELETE FROM users WHERE email IN (%s,%s)",(cls.email,cls.other))
+            connection.execute("DELETE FROM title_neighbors WHERE model_version LIKE 'journey-fixture-%'")
+            connection.execute("""
+                INSERT INTO title_neighbors(model_version,title_id,neighbor_id,rank,score)
+                SELECT 'journey-fixture-v1',-2,t.title_id,
+                       row_number() OVER (ORDER BY t.avg_rating DESC NULLS LAST,t.title_id)::smallint,
+                       (1.0-row_number() OVER (ORDER BY t.avg_rating DESC NULLS LAST,t.title_id)/100.0)::real
+                FROM title t
+                WHERE t.title_id<>-2 AND t.status<>'Upcoming'
+                  AND NOT EXISTS (
+                      SELECT FROM title_genre tg JOIN genre g USING (genre_id)
+                      WHERE tg.title_id=t.title_id
+                        AND lower(btrim(g.genre_name)) IN ('adult','hentai','ecchi')
+                  )
+                ORDER BY t.avg_rating DESC NULLS LAST,t.title_id LIMIT 40
+            """)
+            connection.execute("""
+                INSERT INTO recommender_model_state(singleton,model_version,trained_at,params,title_count)
+                VALUES (true,'journey-fixture-v1',now(),'{}'::jsonb,40)
+                ON CONFLICT (singleton) DO UPDATE SET
+                    model_version=excluded.model_version,trained_at=excluded.trained_at,
+                    params=excluded.params,title_count=excluded.title_count
+            """)
         app.config["TESTING"]=True
 
     @classmethod
     def tearDownClass(cls):
         with connect() as connection:
             connection.execute("DELETE FROM users WHERE email IN (%s,%s)",(cls.email,cls.other))
+            connection.execute("DELETE FROM title_neighbors WHERE model_version LIKE 'journey-fixture-%'")
 
     def test_complete_journey(self):
         client=self.account_client()
@@ -75,8 +105,11 @@ class Journeys(unittest.TestCase):
                          ["Inception","The Last of Us","Attack on Titan"])
         self.assertTrue(all(title.get("artwork",{}).get("url") for title in payload["featured"]))
         self.assertEqual(send("watchlist/-2","PUT",{}).status_code,401)
+        self.assertEqual(send("recommendations").status_code,401)
         self.assertEqual(client.post("/api/register",json={}).status_code,403)
         self.assertEqual(send("register","POST",{"username":"Integration","email":self.email,"password":"TestPass123!"}).status_code,201)
+        with connect() as connection:
+            user=connection.execute("SELECT * FROM users WHERE email=%s",(self.email,)).fetchone()
         self.assertEqual(send("admin/titles").status_code,403)
         self.assertEqual(send("admin/audit").status_code,403)
         self.assertEqual(send("watchlist/-2","PUT",{"status":"Watching","last_episode_id":-1}).status_code,200)
@@ -108,18 +141,71 @@ class Journeys(unittest.TestCase):
         self.assertIn({"rating":7,"total":1},detail["ratings"])
         self.assertEqual(float(detail["title"]["avg_rating"]),7)
         self.assertIn("TVmaze",[row["provider"] for row in detail["external_ratings"]])
-        picks=send("recommendations?category=series").get_json()["items"]
+        recommendations=send("recommendations").get_json()
+        picks=recommendations["items"]
+        self.assertTrue(recommendations["personalized"])
+        self.assertEqual(recommendations["model"],"embedding-neighbors")
         self.assertTrue(picks)
         self.assertNotIn(-2,[item["title_id"] for item in picks])
-        self.assertTrue(any(item["liked_genres"] for item in picks))
+        because=next(row for row in recommendations["rows"] if row["kind"]=="because")
+        self.assertEqual(because["seed"]["id"],-2)
+        self.assertEqual(because["reason"],"watched")
+        with connect() as connection:
+            cached=connection.execute(
+                "SELECT based_on_event_id,model_version,computed_at FROM user_recommendations WHERE user_id=%s",
+                (user["user_id"],),
+            ).fetchone()
+            impression_count=connection.execute(
+                "SELECT count(*) AS count FROM interaction_event WHERE user_id=%s AND event_type='impression'",
+                (user["user_id"],),
+            ).fetchone()["count"]
+        repeated=send("recommendations").get_json()
+        self.assertEqual(repeated["model_version"],recommendations["model_version"])
+        with connect() as connection:
+            cached_again=connection.execute(
+                "SELECT based_on_event_id,model_version,computed_at FROM user_recommendations WHERE user_id=%s",
+                (user["user_id"],),
+            ).fetchone()
+            impression_count_again=connection.execute(
+                "SELECT count(*) AS count FROM interaction_event WHERE user_id=%s AND event_type='impression'",
+                (user["user_id"],),
+            ).fetchone()["count"]
+        self.assertEqual(cached_again,cached)
+        self.assertGreater(impression_count_again,impression_count)
         pick_id=picks[0]["title_id"]
         self.assertEqual(send(f"recommendations/{pick_id}/dismiss","PUT").status_code,200)
-        self.assertNotIn(pick_id,[row["title_id"] for row in send("recommendations?category=series").get_json()["items"]])
+        self.assertNotIn(pick_id,[
+            row["title_id"] for row in send("recommendations").get_json()["items"]
+        ])
         self.assertEqual(send(f"recommendations/{pick_id}/dismiss","DELETE").status_code,200)
-        similar=send("recommendations?category=series&similar=-2&priority=genres").get_json()["items"]
-        self.assertTrue(similar and all(row["shared_genres"] for row in similar))
+        similar=send("recommendations?similar=-2").get_json()
+        self.assertEqual([row["kind"] for row in similar["rows"]],["similar"])
+        self.assertNotIn(-2,[row["title_id"] for row in similar["items"]])
         rated=send("catalog?category=series&sort=external").get_json()["items"]
         self.assertTrue(rated[0]["external_score"])
+        self.assertEqual(send("watchlist/-2","PUT",{"status":"Watching","last_episode_id":-2}).status_code,200)
+        send("recommendations")
+        with connect() as connection:
+            after_status=connection.execute(
+                "SELECT based_on_event_id FROM user_recommendations WHERE user_id=%s",
+                (user["user_id"],),
+            ).fetchone()["based_on_event_id"]
+            connection.execute("""
+                INSERT INTO title_neighbors(model_version,title_id,neighbor_id,rank,score)
+                SELECT 'journey-fixture-v2',title_id,neighbor_id,rank,score
+                FROM title_neighbors WHERE model_version='journey-fixture-v1'
+            """)
+            connection.execute("""
+                UPDATE recommender_model_state SET model_version='journey-fixture-v2',trained_at=now()
+                WHERE singleton=true
+            """)
+        self.assertGreater(after_status,cached["based_on_event_id"])
+        send("recommendations")
+        with connect() as connection:
+            self.assertEqual(connection.execute(
+                "SELECT model_version FROM user_recommendations WHERE user_id=%s",
+                (user["user_id"],),
+            ).fetchone()["model_version"],"journey-fixture-v2")
         with connect() as connection:
             rating=connection.execute("SELECT avg_rating FROM title WHERE title_id=-2").fetchone()["avg_rating"]
             expected=connection.execute("SELECT avg(rating) value FROM review WHERE title_id=-2").fetchone()["value"]
@@ -199,6 +285,192 @@ class Journeys(unittest.TestCase):
         for _ in range(8):
             self.assertEqual(self.auth_request(client,"login",form).status_code,401)
         self.assertEqual(self.auth_request(client,"login",form).status_code,429)
+
+    def test_interaction_signals_and_impressions(self):
+        email="events-{}@screenshelf.test".format(secrets.token_hex(4))
+        client=self.account_client()
+        guest_open_count=None
+        with connect() as connection:
+            guest_open_count=connection.execute(
+                "SELECT count(*) AS count FROM interaction_event WHERE title_id=-1 AND event_type='title_open'"
+            ).fetchone()["count"]
+        self.assertEqual(client.get("/api/titles/-1").status_code,200)
+        with connect() as connection:
+            self.assertEqual(connection.execute(
+                "SELECT count(*) AS count FROM interaction_event WHERE title_id=-1 AND event_type='title_open'"
+            ).fetchone()["count"],guest_open_count)
+        csrf=client.get("/api/session").get_json()["csrf"]
+        self.assertEqual(client.post("/api/register",json={
+            "username":"EventTest"+secrets.token_hex(3),"email":email,"password":"TestPass123!"
+        },headers={"X-CSRF-Token":csrf}).status_code,201)
+        with connect() as connection:
+            user_id=connection.execute("SELECT user_id FROM users WHERE email=%s",(email,)).fetchone()["user_id"]
+        self.addCleanup(lambda: self._delete_user(email))
+        def send(path,method="GET",body=None):
+            token=client.get("/api/session").get_json()["csrf"]
+            return client.open("/api/"+path,method=method,json=body,headers={"X-CSRF-Token":token})
+        fallback=send("recommendations").get_json()
+        self.assertFalse(fallback["personalized"])
+        self.assertEqual(fallback["model"],"catalog-popularity")
+        for _ in range(2):
+            self.assertEqual(client.get("/api/titles/-1").status_code,200)
+        with connect() as connection:
+            self.assertEqual(connection.execute(
+                """SELECT count(*) AS count FROM interaction_event
+                   WHERE user_id=%s AND title_id=-1 AND event_type='title_open'""",
+                (user_id,),
+            ).fetchone()["count"],1)
+        self.assertEqual(send("watchlist/-2","PUT",{"status":"Plan to Watch"}).status_code,200)
+        self.assertEqual(send("watchlist/-2","PUT",{"status":"Completed","last_episode_id":-2}).status_code,200)
+        with connect() as connection:
+            event_types=connection.execute(
+                """SELECT event_type FROM interaction_event WHERE user_id=%s AND title_id=-2
+                   ORDER BY id""",(user_id,),
+            ).fetchall()
+            self.assertEqual([row["event_type"] for row in event_types],["watchlist_change","watchlist_change"])
+            signals=connection.execute(SIGNALS_SQL,(user_id,)*7).fetchall()
+            self.assertTrue(any(row["title_id"]==-2 and row["strength"]>0 for row in signals))
+        self.assertEqual(send("watchlist/-2","DELETE").status_code,200)
+        with connect() as connection:
+            signals=connection.execute(SIGNALS_SQL,(user_id,)*7).fetchall()
+            self.assertFalse(any(row["title_id"]==-2 for row in signals))
+            self.assertEqual(connection.execute(
+                """SELECT count(*) AS count FROM interaction_event
+                   WHERE user_id=%s AND title_id=-2 AND event_type='watchlist_change'""",(user_id,),
+            ).fetchone()["count"],3)
+        self.assertEqual(send("reviews/-2","POST",{"rating":9}).status_code,200)
+        with connect() as connection:
+            signals=connection.execute(SIGNALS_SQL,(user_id,)*7).fetchall()
+            self.assertTrue(any(row["title_id"]==-2 and row["strength"]>0 for row in signals))
+        self.assertEqual(send("reviews/-2","DELETE").status_code,200)
+        with connect() as connection:
+            signals=connection.execute(SIGNALS_SQL,(user_id,)*7).fetchall()
+            self.assertFalse(any(row["title_id"]==-2 for row in signals))
+            based_on=connection.execute(
+                """SELECT COALESCE(max(id),0) AS id FROM interaction_event
+                   WHERE user_id=%s AND event_type<>'impression'""",(user_id,),
+            ).fetchone()["id"]
+            connection.execute("""
+                INSERT INTO user_recommendations(user_id,payload,based_on_event_id,model_version,computed_at)
+                VALUES (%s,'{"rows":[]}',%s,
+                    (SELECT model_version FROM recommender_model_state WHERE singleton=true),now())
+                ON CONFLICT (user_id) DO UPDATE SET payload=excluded.payload,
+                  based_on_event_id=excluded.based_on_event_id,model_version=excluded.model_version,
+                  computed_at=excluded.computed_at
+            """,(user_id,based_on))
+        response=send("recommendations").get_json()
+        self.assertTrue(response["items"])
+        with connect() as connection:
+            self.assertEqual(connection.execute(
+                "SELECT based_on_event_id FROM user_recommendations WHERE user_id=%s",(user_id,),
+            ).fetchone()["based_on_event_id"],based_on)
+            self.assertGreater(connection.execute(
+                """SELECT count(*) AS count FROM interaction_event
+                   WHERE user_id=%s AND event_type='impression'""",(user_id,),
+            ).fetchone()["count"],0)
+            self.assertEqual(connection.execute(
+                """SELECT count(*) AS count FROM interaction_event
+                   WHERE user_id=%s AND title_id=-2 AND event_type='review_change'""",(user_id,),
+            ).fetchone()["count"],2)
+            state=connection.execute(
+                """SELECT model_version,trained_at,params,title_count
+                   FROM recommender_model_state WHERE singleton=true"""
+            ).fetchone()
+        with connect() as connection:
+            connection.execute("DELETE FROM recommender_model_state WHERE singleton=true")
+        try:
+            untrained=send("recommendations")
+            self.assertEqual(untrained.status_code,200)
+            self.assertFalse(untrained.get_json()["personalized"])
+            self.assertEqual(untrained.get_json()["model"],"catalog-popularity")
+        finally:
+            with connect() as connection:
+                connection.execute("""
+                    INSERT INTO recommender_model_state(singleton,model_version,trained_at,params,title_count)
+                    VALUES (true,%s,%s,%s::jsonb,%s)
+                """,(state["model_version"],state["trained_at"],json.dumps(state["params"]),state["title_count"]))
+
+    def test_empty_event_table_backfills_and_upgrade_is_repeatable(self):
+        migration=Path(__file__).resolve().parents[1]/"database"/"application.sql"
+        with connect() as connection:
+            connection.execute("TRUNCATE interaction_event RESTART IDENTITY")
+        with connect() as connection:
+            connection.execute(migration.read_text(encoding="utf-8-sig"))
+        with connect() as connection:
+            expected=connection.execute("""
+                SELECT (SELECT count(*) FROM watchlist_entry)+(SELECT count(*) FROM review) AS count
+            """).fetchone()["count"]
+            actual=connection.execute("SELECT count(*) AS count FROM interaction_event").fetchone()["count"]
+            self.assertEqual(actual,expected)
+        with connect() as connection:
+            connection.execute(migration.read_text(encoding="utf-8-sig"))
+        with connect() as connection:
+            self.assertEqual(connection.execute(
+                "SELECT count(*) AS count FROM interaction_event"
+            ).fetchone()["count"],expected)
+
+    def test_replace_model_rows_copies_and_swaps_atomically(self):
+        try:
+            import recommender_training
+        except ImportError as error:
+            self.skipTest("Training dependencies are not installed: {}".format(error))
+        from datetime import datetime, timezone
+
+        model_version="integration-copy-{}".format(secrets.token_hex(8))
+        rollback=RuntimeError("rollback integration test changes")
+        with connect() as connection:
+            previous_state=connection.execute(
+                "SELECT model_version FROM recommender_model_state WHERE singleton=true"
+            ).fetchone()
+            previous_versions=connection.execute(
+                "SELECT DISTINCT model_version FROM title_neighbors ORDER BY model_version"
+            ).fetchall()
+            title_ids=connection.execute(
+                "SELECT title_id FROM title ORDER BY title_id LIMIT 2"
+            ).fetchall()
+            self.assertEqual(len(title_ids),2)
+            try:
+                with connection.transaction():
+                    recommender_training.replace_model_rows(
+                        connection,
+                        [{"title_id":title_ids[0]["title_id"],
+                          "neighbor_id":title_ids[1]["title_id"],
+                          "rank":1,"score":0.9}],
+                        model_version,{"k":1},2,datetime.now(timezone.utc),
+                    )
+                    self.assertEqual(
+                        connection.execute(
+                            "SELECT DISTINCT model_version FROM title_neighbors"
+                        ).fetchall(),
+                        [{"model_version":model_version}],
+                    )
+                    self.assertEqual(
+                        connection.execute(
+                            "SELECT model_version FROM recommender_model_state WHERE singleton=true"
+                        ).fetchone()["model_version"],
+                        model_version,
+                    )
+                    raise rollback
+            except RuntimeError as error:
+                if error is not rollback:
+                    raise
+            self.assertEqual(
+                connection.execute(
+                    "SELECT model_version FROM recommender_model_state WHERE singleton=true"
+                ).fetchone(),
+                previous_state,
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT DISTINCT model_version FROM title_neighbors ORDER BY model_version"
+                ).fetchall(),
+                previous_versions,
+            )
+
+    @staticmethod
+    def _delete_user(email):
+        with connect() as connection:
+            connection.execute("DELETE FROM users WHERE email=%s",(email,))
 
 if __name__=="__main__":
     unittest.main()

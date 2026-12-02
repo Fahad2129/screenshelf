@@ -1,19 +1,66 @@
 # ScreenShelf setup
 
-Requires Python 3.11+, PostgreSQL 15+ (tested on 18), and a running local PostgreSQL server.
+Requires Python 3.12, PostgreSQL 15+ (tested on 18), and a running local PostgreSQL server.
 
 ## Install and run
 
-From the project directory:
+From PowerShell in the project directory:
 
     python -m pip install -r requirements.txt
     python manage.py setup
+    python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+    python -m pip install -r requirements-train.txt
+    python manage.py upgrade
+    python manage.py train_embeddings
     python app.py
 
-Enter the PostgreSQL password when prompted. The app opens at http://127.0.0.1:5050/.
-Existing installations can run python manage.py upgrade to add the application views and missing seed rows.
+`setup` creates and seeds a new local database. For an existing installation, run
+`python manage.py upgrade`, then train the recommender, then start the app. Enter
+the PostgreSQL password when prompted. The app opens at http://127.0.0.1:5050/.
+Until the first training run, recommendations fall back to popular catalog titles.
 
 PGHOST, PGPORT, PGUSER, and PGDATABASE override connection defaults. PGPASSWORD or PGPASSFILE supply credentials without a prompt. SCREENSHELF_PORT overrides port 5050. SCREENSHELF_SECRET can provide a persistent signing secret. Keep credentials outside source files and archives.
+
+## Offline recommendations
+
+The running app installs only `requirements.txt`; the offline training dependencies
+are separate. Install the CPU-only PyTorch wheel first, then the training package
+set:
+
+    python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+    python -m pip install -r requirements-train.txt
+
+Run `python manage.py upgrade` before `python manage.py train_embeddings`. Training
+uses the local catalog by default. The command prints the target host and database
+and requires confirmation before it reads or changes data. Use the schema-owner
+database account for training; the app's runtime role can read model neighbors but
+cannot replace them.
+
+On Windows, if a sentence-transformers dependency has no compatible wheel for the
+installed Python, create a Python 3.12 virtual environment and install there. Do
+not install `requirements-train.txt` on Vercel or Render; their build and runtime
+commands install only `requirements.txt`.
+
+For example:
+
+    py -3.12 -m venv .venv
+    .\.venv\Scripts\Activate.ps1
+    python -m pip install -r requirements.txt
+    python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+    python -m pip install -r requirements-train.txt
+
+To deliberately train against a hosted database, install the training dependencies
+locally and set the connection string only in that PowerShell session. Confirm the
+displayed host before proceeding, then remove the variable:
+
+    $env:DATABASE_URL = 'postgresql://...'
+    python manage.py upgrade
+    python manage.py train_embeddings
+    Remove-Item Env:DATABASE_URL
+
+The model is stored as title-to-title neighbors in PostgreSQL. Serving uses plain
+SQL and Python; member recommendation results are cached for up to 24 hours and
+refreshed after relevant activity. See [docs/recommendations.md](docs/recommendations.md).
 
 ## Hosted deployment
 
@@ -98,6 +145,8 @@ For the original matterdaddy installation, database/rename_schema.sql renames it
 Use a disposable database, because the integration suite creates and removes its own fixture records:
 
     $env:PGDATABASE='screenshelf_verification'
+    $env:PGHOST='127.0.0.1'
+    Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
     python manage.py setup
     python tests/test_journeys.py
 
