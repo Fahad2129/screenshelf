@@ -15,6 +15,14 @@ GRANT SELECT ON screenshelf.admin_audit TO screenshelf_runtime;
 GRANT SELECT ON screenshelf.external_rating TO screenshelf_runtime;
 GRANT SELECT, INSERT, DELETE ON screenshelf.recommendation_dismissal TO screenshelf_runtime;
 GRANT SELECT, INSERT, UPDATE ON screenshelf.catalog_issue TO screenshelf_runtime;
+GRANT SELECT, INSERT ON screenshelf.interaction_event TO screenshelf_runtime;
+GRANT USAGE ON SEQUENCE screenshelf.interaction_event_id_seq TO screenshelf_runtime;
+GRANT EXECUTE ON FUNCTION screenshelf.record_watchlist_interaction() TO screenshelf_runtime;
+GRANT EXECUTE ON FUNCTION screenshelf.record_review_interaction() TO screenshelf_runtime;
+GRANT SELECT ON screenshelf.recommender_model_state, screenshelf.title_neighbors TO screenshelf_runtime;
+GRANT SELECT, INSERT, UPDATE ON screenshelf.user_recommendations TO screenshelf_runtime;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+    ON screenshelf.recommender_model_state, screenshelf.title_neighbors FROM screenshelf_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON screenshelf.auth_throttle TO screenshelf_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     screenshelf.title, screenshelf.episode, screenshelf.genre, screenshelf.title_genre,

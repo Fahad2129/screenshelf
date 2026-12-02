@@ -87,15 +87,9 @@
 <div id="watch-summary" class="actions" hidden aria-label="Watchlist counts by status"></div>
 
 <section id="recommendations-view" hidden aria-label="Recommendations">
-<p class="muted">Picks use audience ratings, genres you’ve enjoyed, and reported worldwide box office where available.</p>
-<form id="recommendation-filters" class="facet-form">
-<label>Media type<select name="category"><option value="all">Any type</option><option value="movies">Movies</option><option value="series">TV series</option><option value="anime">Anime</option></select></label>
-<label>Genre<select name="genre"><option value="">Any genre</option></select></label>
-<label>Prioritize<select name="priority"><option value="balanced">Balanced</option><option value="ratings">Audience ratings</option><option value="genres">Genre match</option><option value="box_office">Box office</option></select></label>
-<button class="gold" type="submit">Show picks</button>
-<button id="similar-picks" class="outline" type="button" hidden></button>
-</form>
-<div class="recommendation-grid" id="recommendation-results"></div>
+<p class="muted">Your picks update automatically from your watchlist, reviews, progress, and title visits.</p>
+<button id="clear-similar" class="outline" type="button" hidden>Show all recommendations</button>
+<div class="recommendation-rows" id="recommendation-results" aria-live="polite"></div>
 </section>
 <section id="box-office-view" hidden aria-label="Box office rankings">
 <form id="box-office-filters" class="facet-form">

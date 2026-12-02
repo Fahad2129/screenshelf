@@ -7,4 +7,5 @@ work_log.md
 .venv/
 output/
 /public/static/
+.recommendation-cache/
 .vercel/

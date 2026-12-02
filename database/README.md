@@ -3,7 +3,9 @@
 Follow the root README.md for reproducible setup, PostgreSQL configuration, and administrator assignment.
 
 - schema.sql creates tables, constraints, the review procedure, and the average-rating trigger.
-- application.sql creates the catalog and review-history views used by the application.
+- application.sql creates the catalog and review-history views, interaction event
+  table and change-log triggers, backfills existing watchlist/review state once,
+  and creates the embedding model and per-member cache tables.
 - seed.sql inserts the starter catalog without replacing existing records.
 - seed_expansion.sql adds 20 movies and 20 series.
 - seed_popular_titles.sql adds 30 movies, 30 live-action series, and 30 anime titles, with sample episodes for selected series.

@@ -1,0 +1,5 @@
+# torch is installed with sentence-transformers; a CPU-only torch wheel is fine.
+numpy>=1.26,<3
+scipy>=1.11,<2
+scikit-learn>=1.4,<2
+sentence-transformers>=3,<6

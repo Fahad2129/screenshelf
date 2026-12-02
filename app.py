@@ -14,6 +14,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.exceptions import HTTPException
 from db import connect, catalog, psycopg
 from account_security import consume_attempt
+from recommendation_model import recommendations_for_member
 
 app = Flask(__name__)
 app.config.update(
@@ -423,85 +424,26 @@ def continue_watching():
     return jsonify(add_artwork(rows))
 
 @app.get("/api/recommendations")
+@member
 def recommendations():
-    category = request.args.get("category", "all")
-    if category not in MEDIA_CATEGORIES:
-        return fail("Choose movies, TV series, anime, or all.")
-    genre = request.args.get("genre") or None
-    weights = {"balanced":(.60,.30,.10),"ratings":(.85,.10,.05),"genres":(.30,.65,.05),"box_office":(.25,.10,.65)}
-    priority = request.args.get("priority","balanced")
-    if priority not in weights:
-        return fail("Choose a recommendation priority.")
-    similar = request.args.get("similar",type=int)
-    audience_weight, genre_weight, gross_weight = weights[priority]
-    user_id = g.user["user_id"] if g.user else None
+    user_id = g.user["user_id"]
+    similar_title_id = request.args.get("similar", type=int)
     with connect() as connection:
-        genre_ids=filter_genre_ids(connection,category,genre)
-        if genre and not genre_ids:
-            return fail("That genre is not available for the selected media type.")
-        rows = connection.execute(f"""
-            WITH liked AS (
-                SELECT title_id FROM review WHERE user_id=%(user)s AND rating >= 7
-                UNION
-                SELECT w.title_id FROM watchlist_entry w
-                WHERE w.user_id=%(user)s AND w.status='Completed'
-                  AND NOT EXISTS (SELECT FROM review r WHERE r.user_id=w.user_id
-                                  AND r.title_id=w.title_id AND r.rating < 7)
-            ), preferred AS (
-                SELECT tg.genre_id, count(*) AS liked_titles
-                FROM title_genre tg JOIN liked USING (title_id) GROUP BY tg.genre_id
-            ), genre_matches AS (
-                SELECT tg.title_id, max(p.liked_titles) AS affinity,
-                       array_agg(g.genre_name ORDER BY p.liked_titles DESC, g.genre_name) AS liked_genres
-                FROM title_genre tg JOIN preferred p USING (genre_id) JOIN genre g USING (genre_id)
-                GROUP BY tg.title_id
-            ), similar_genres AS (
-                SELECT tg.title_id, array_agg(g.genre_name ORDER BY g.genre_name) AS shared
-                FROM title_genre origin JOIN title_genre tg USING (genre_id) JOIN genre g USING (genre_id)
-                WHERE origin.title_id=%(similar)s AND tg.title_id<>origin.title_id GROUP BY tg.title_id
-            ), outside_scores AS (
-                SELECT title_id, avg(score) AS score,
-                       json_agg(json_build_object('provider',provider,'score',score,'source_url',source_url)
-                                ORDER BY provider) AS sources
-                FROM external_rating GROUP BY title_id
-            ), grosses AS (
-                SELECT DISTINCT ON (title_id) title_id, gross_amount, source, retrieved_on
-                FROM box_office
-                WHERE region='Worldwide' AND currency='USD' AND gross_amount>0
-                  AND source LIKE 'https://www.boxofficemojo.com/title/%%'
-                ORDER BY title_id, retrieved_on DESC, as_of_date DESC NULLS LAST, box_office_id DESC
-            ), ranked AS (
-                SELECT t.title_id, t.name, t.avg_rating, m.liked_genres, sg.shared,
-                       COALESCE(s.sources,'[]') AS external_ratings,
-                       b.gross_amount, b.source AS gross_source, b.retrieved_on AS gross_retrieved_on,
-                       %(audience)s * COALESCE((t.avg_rating+s.score)/2, t.avg_rating, s.score, 5) / 10
-                       + %(genre_weight)s * LEAST(COALESCE(cardinality(sg.shared),m.affinity,0),3) / 3.0
-                       + %(gross_weight)s * LEAST(ln(1+COALESCE(b.gross_amount,0))/ln(10000000001.0),1) AS score
-                FROM title t
-                LEFT JOIN genre_matches m USING (title_id)
-                LEFT JOIN similar_genres sg USING (title_id)
-                LEFT JOIN outside_scores s USING (title_id)
-                LEFT JOIN grosses b USING (title_id)
-                WHERE ({MEDIA_CATEGORIES[category]})
-                  AND t.status <> 'Upcoming'
-                  AND (%(similar)s::bigint IS NULL OR sg.shared IS NOT NULL)
-                  AND (t.avg_rating IS NOT NULL OR s.score IS NOT NULL OR b.gross_amount IS NOT NULL
-                       OR m.affinity IS NOT NULL OR sg.shared IS NOT NULL OR %(genre)s::text IS NOT NULL)
-                  AND (%(genre)s::text IS NULL OR EXISTS (
-                      SELECT FROM title_genre tg WHERE tg.title_id=t.title_id AND tg.genre_id=ANY(%(genre_ids)s::bigint[])))
-                  AND NOT EXISTS (SELECT FROM watchlist_entry w WHERE w.user_id=%(user)s AND w.title_id=t.title_id)
-                  AND NOT EXISTS (SELECT FROM review r WHERE r.user_id=%(user)s AND r.title_id=t.title_id)
-                  AND NOT EXISTS (SELECT FROM recommendation_dismissal d WHERE d.user_id=%(user)s AND d.title_id=t.title_id)
-                ORDER BY score DESC, t.name, t.title_id LIMIT 24
-            )
-            SELECT c.*, ranked.liked_genres, ranked.shared AS shared_genres, ranked.external_ratings, ranked.gross_amount,
-                   ranked.gross_source, ranked.gross_retrieved_on
-            FROM ranked JOIN catalog c USING (title_id)
-            ORDER BY ranked.score DESC, ranked.name, ranked.title_id
-        """, {"user":user_id,"genre":genre,"similar":similar,"audience":audience_weight,
-              "genre_weight":genre_weight,"gross_weight":gross_weight,
-              "genre_ids":genre_ids}).fetchall()
-    return jsonify(items=add_artwork(rows))
+        response = recommendations_for_member(connection, user_id, similar_title_id)
+        add_artwork(response["items"])
+        try:
+            with connection.transaction():
+                with connection.cursor() as cursor:
+                    cursor.executemany(
+                        """INSERT INTO interaction_event (user_id,title_id,event_type)
+                           VALUES (%s,%s,'impression')""",
+                        [(user_id, title_id) for title_id in sorted({
+                            int(item["title_id"]) for item in response["items"]
+                        })],
+                    )
+        except psycopg.Error as error:
+            app.logger.warning("Recommendation impression recording failed (%s)", type(error).__name__)
+    return jsonify(response)
 
 @app.route("/api/recommendations/<int(signed=True):title_id>/dismiss", methods=["PUT","DELETE"])
 @member
@@ -542,6 +484,22 @@ def detail(title_id):
             return fail("Title not found.",404)
         title["avg_rating"]=title.pop("live_avg_rating")
         title["review_count"]=title.pop("live_review_count")
+        if g.user:
+            try:
+                with connection.transaction():
+                    connection.execute(
+                        """INSERT INTO interaction_event (user_id,title_id,event_type)
+                           SELECT %s,%s,'title_open'
+                           WHERE NOT EXISTS (
+                               SELECT FROM interaction_event
+                               WHERE user_id=%s AND title_id=%s
+                                 AND event_type='title_open'
+                                 AND created_at >= now()-interval '30 minutes'
+                           )""",
+                        (g.user["user_id"], title_id, g.user["user_id"], title_id),
+                    )
+            except psycopg.Error as error:
+                app.logger.warning("Title-open recording failed (%s)", type(error).__name__)
         episodes = connection.execute("SELECT * FROM episode WHERE title_id=%s ORDER BY season_no,episode_no",(title_id,)).fetchall()
         credits = connection.execute(
             "SELECT c.*,p.name FROM credit c JOIN person p USING(person_id) WHERE c.title_id=%s ORDER BY role_type,name",

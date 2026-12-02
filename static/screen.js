@@ -687,7 +687,7 @@ async function writeWatch(title,next,previous,allowUndo=true) {
     }
 }
 async function setView(view,{recordHistory=true}={}) {
-    if(!["home","catalog","recommendations","box-office"].includes(view)&&!requireAccount(view==="reviews"?"Sign in to see your reviews.":"Sign in to see your watchlist.")) return;
+    if(!["home","catalog","box-office"].includes(view)&&!requireAccount(view==="recommendations"?"Sign in to see your recommendations.":view==="reviews"?"Sign in to see your reviews.":"Sign in to see your watchlist.")) return;
     if(view===state.view) return;
     if(recordHistory) updateViewLocation(view);
     hideSuggestions();
@@ -826,16 +826,18 @@ async function loadContinueWatching(signal) {
 }
 
 const usd=new Intl.NumberFormat(undefined,{style:"currency",currency:"USD",maximumFractionDigits:0});
-const recommendationForm=$("recommendation-filters");
 let recommendationRequest;
 let similarTitle;
-async function loadRecommendationGenres(signal) {
-    const {category,genre}=recommendationForm.elements;
-    const selected=genre.value;
-    const rows=await api("genres?"+new URLSearchParams({category:category.value}),"GET",undefined,signal);
-    if(signal.aborted) return;
-    genre.replaceChildren(new Option("Any genre",""),...rows.map(row=>new Option(row.genre_name,row.genre_name)));
-    genre.value=rows.some(row=>row.genre_name===selected)?selected:"";
+function recommendationSkeleton() {
+    const results=$("recommendation-results");
+    results.replaceChildren(...Array.from({length:3},()=> {
+        const row=el("section","","recommendation-skeleton");
+        const heading=el("i");
+        const strip=el("div","","recommendation-skeleton-strip");
+        for(let index=0;index<5;index++) strip.append(el("i"));
+        row.append(heading,strip);
+        return row;
+    }));
 }
 async function loadRecommendations() {
     recommendationRequest?.abort();
@@ -844,63 +846,69 @@ async function loadRecommendations() {
     const results=$("recommendation-results");
     results.setAttribute("aria-busy","true");
     $("result-count").textContent="Finding picks…";
+    recommendationSkeleton();
+    $("clear-similar").hidden=!similarTitle;
     try {
-        await loadRecommendationGenres(controller.signal);
-        if(controller.signal.aborted) return;
-        const params=new URLSearchParams(new FormData(recommendationForm));
-        if(similarTitle) params.set("similar",similarTitle.title_id);
-        const {items}=await api("recommendations?"+params,"GET",undefined,controller.signal);
+        const path="recommendations"+(similarTitle?"?similar="+encodeURIComponent(similarTitle.title_id):"");
+        const response=await api(path,"GET",undefined,controller.signal);
         if(controller.signal.aborted||state.view!=="recommendations") return;
-        results.replaceChildren(...items.map(title=>{
-            const card=makeHomeCard(title);
-            const reasons=el("ul","","recommendation-reasons");
-            if(title.shared_genres?.length) reasons.append(el("li","Shared genres · "+title.shared_genres.slice(0,3).join(", ")));
-            if(title.liked_genres?.length) reasons.append(el("li","From your viewing or reviews · "+title.liked_genres.slice(0,3).join(", ")));
-            if(params.get("genre")) reasons.append(el("li","Matches your "+params.get("genre")+" filter"));
-            if(title.avg_rating) reasons.append(el("li","ScreenShelf · "+Number(title.avg_rating).toFixed(1)+" / 10"));
-            for(const row of title.external_ratings) {
-                const item=el("li");
-                const source=el("a",row.provider);
-                source.href=row.source_url;
-                item.append(source,document.createTextNode(" · "+Number(row.score).toFixed(1)+" / 10"));
-                reasons.append(item);
+        results.replaceChildren(...response.rows.map(row=>{
+            const section=el("section","","recommendation-row");
+            const header=el("div","","recommendation-row-header");
+            header.append(el("h3",row.title));
+            const controls=el("div","","recommendation-row-controls");
+            const track=el("div","","recommendation-track");
+            track.setAttribute("aria-label",row.title);
+            track.tabIndex=0;
+            controls.append(
+                button("‹",()=>track.scrollBy({left:-track.clientWidth*.8,behavior:reduced.matches?"auto":"smooth"}),"outline"),
+                button("›",()=>track.scrollBy({left:track.clientWidth*.8,behavior:reduced.matches?"auto":"smooth"}),"outline"),
+            );
+            controls.children[0].setAttribute("aria-label","Scroll "+row.title+" left");
+            controls.children[1].setAttribute("aria-label","Scroll "+row.title+" right");
+            for(const title of row.items) {
+                const card=makeHomeCard(title);
+                if(state.user) {
+                    const dismiss=button("Not interested",()=>busy(dismiss,async()=>{
+                        const dismissPath="recommendations/"+title.title_id+"/dismiss";
+                        await api(dismissPath,"PUT");
+                        await loadRecommendations();
+                        notify("Pick dismissed.",async()=>{
+                            await api(dismissPath,"DELETE");
+                            await loadRecommendations();
+                        });
+                    }),"text-button");
+                    card.querySelector(".home-card-copy").append(dismiss);
+                }
+                track.append(card);
             }
-            if(title.gross_amount) {
-                const item=el("li");
-                const source=el("a","Worldwide box office · "+usd.format(title.gross_amount));
-                source.href=title.gross_source;
-                item.append(source);
-                reasons.append(item);
-            }
-            card.querySelector(".home-card-copy").append(reasons);
-            if(state.user) {
-                const dismiss=button("Not interested",()=>busy(dismiss,async()=>{
-                    const path="recommendations/"+title.title_id+"/dismiss";
-                    await api(path,"PUT");
-                    await loadRecommendations();
-                    notify("Pick dismissed.",async()=>{await api(path,"DELETE");await loadRecommendations();});
-                }),"text-button");
-                card.querySelector(".home-card-copy").append(dismiss);
-            }
-            return card;
+            header.append(controls);
+            section.append(header,track);
+            return section;
         }));
-        $("result-count").textContent=items.length?items.length+" picks":"No picks";
-        if(!items.length) results.append(el("p","Try another genre or rate a title to get more picks.","muted"));
+        $("result-count").textContent=response.items.length?response.items.length+" picks":"No picks";
+        if(!response.rows.length) {
+            const empty=el("p","Add a title to your watchlist, review something you’ve seen, or open a few title pages to build your recommendations.","muted");
+            if(similarTitle) empty.textContent="No similar titles are available for this selection yet.";
+            empty.className="recommendation-empty";
+            empty.setAttribute("role","status");
+            results.replaceChildren(empty);
+        }
         animate(results,fadeIn,{duration:190});
     } catch(error) {
         if(error.name!=="AbortError"&&!controller.signal.aborted&&state.view==="recommendations") {
             $("result-count").textContent="Unavailable";
-            notify(error.message);
+            const message=el("p","Couldn’t load recommendations right now.","muted");
+            message.setAttribute("role","alert");
+            const retry=button("Try again",loadRecommendations,"outline");
+            results.replaceChildren(message,retry);
         }
     } finally {
         if(recommendationRequest===controller) results.removeAttribute("aria-busy");
     }
 }
-recommendationForm.onsubmit=event=>{event.preventDefault();loadRecommendations();};
-recommendationForm.elements.category.onchange=()=>loadRecommendations();
-$("similar-picks").onclick=()=>{
+$("clear-similar").onclick=()=>{
     similarTitle=null;
-    $("similar-picks").hidden=true;
     loadRecommendations();
 };
 let boxRequest;
@@ -1460,10 +1468,6 @@ $("detail-next").onclick=()=>busy($("detail-next"),()=>markNext(state.active));
 $("detail-similar").onclick=async()=>{
     if(!state.active) return;
     similarTitle=state.active;
-    recommendationForm.elements.category.value=category(similarTitle);
-    recommendationForm.elements.genre.value="";
-    $("similar-picks").textContent="Clear similar to "+similarTitle.name;
-    $("similar-picks").hidden=false;
     await closeDialog($("details"));
     if(state.view==="recommendations") await loadRecommendations();
     else await setView("recommendations");
@@ -1805,6 +1809,9 @@ function makeHomeCard(title) {
     heading.append(button(title.name,()=>showDetails(title),"home-card-title"));
     const facts=el("div","","home-card-facts");
     facts.append(el("span",title.release_year||"",""),el("span",title.avg_rating?"★ "+Number(title.avg_rating).toFixed(1):"",""));
+    if(title.match_score!==undefined&&title.match_score!==null) {
+        facts.append(el("span","Match score "+title.match_score));
+    }
     copy.append(heading,facts);
     card.append(open,copy);
     return card;
