@@ -13,7 +13,7 @@ h2{font-size:clamp(1.9rem,3vw,2.7rem);line-height:1.12;margin:0}h3{font-weight:6
 .topbar{position:sticky;top:0;z-index:5;background:#0b0b0df5;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:82px;padding:12px max(28px,calc((100vw - 1320px)/2))}
 .brand{font-size:22px;font-weight:650;letter-spacing:-.045em;text-decoration:none;white-space:nowrap}.brand>span:last-child{color:var(--gold)}
 #account-button{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mark{display:inline-grid;place-items:center;border:1px solid var(--gold);border-radius:7px;color:var(--gold);height:30px;width:25px;font-size:19px;margin-right:9px}
+.mark{display:inline-block;vertical-align:middle;margin-right:9px}
 nav{display:flex;gap:4px}.nav-button{border:0;background:none;color:var(--muted);padding:12px 14px;border-radius:8px;white-space:nowrap}.nav-button:hover{color:var(--ink)}
 .nav-button[aria-pressed=true]{color:var(--gold);background:#e4c58b0d}
 #watch-count{font-size:.72rem;margin-left:3px}
@@ -695,13 +695,6 @@ body {
     backdrop-filter: blur(18px) saturate(135%);
 }
 .brand { font-size: 21px; }
-.mark {
-    border: 0;
-    border-radius: 9px;
-    color: #20180d;
-    background: linear-gradient(145deg, #f3d9aa, #c99e5e);
-    box-shadow: 0 4px 16px #e6c58e30;
-}
 .topbar nav { gap: 5px; }
 .nav-button {
     min-height: 42px;
