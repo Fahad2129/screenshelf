@@ -1,5 +1,7 @@
 """ScreenShelf local application. Run python app.py or python manage.py --help."""
 import getpass
+from itertools import count
+from time import perf_counter
 import json
 import os
 import re
@@ -65,6 +67,20 @@ def integer(value):
     if isinstance(value, bool) or isinstance(value, float) and not value.is_integer():
         raise ValueError("Enter a whole number.")
     return int(value)
+
+_worker_requests = count()
+
+@app.before_request
+def start_request_timing():
+    g.first_worker_request = next(_worker_requests) == 0
+    g.request_started = perf_counter()
+
+@app.after_request
+def report_request_timing(response):
+    elapsed = (perf_counter() - g.request_started) * 1000
+    response.headers.add("Server-Timing", f"app;dur={elapsed:.1f}")
+    response.headers["X-ScreenShelf-Worker"] = "first-request" if g.first_worker_request else "warm"
+    return response
 
 @app.before_request
 def protect():
@@ -199,6 +215,8 @@ def add_artwork(rows):
     index = artwork_index()
     for row in rows:
         asset = index.get(str(row["title_id"])) or index.get(row["name"])
+        if row.get("poster_url"):
+            asset = {"url":row["poster_url"],"source":row["poster_source"]}
         if asset:
             row["artwork"] = asset
     return rows
@@ -272,6 +290,8 @@ def browse_catalog():
     exact = request.args.get("q", "").strip()[:150]
     term = exact.replace("!", "!!").replace("%", "!%").replace("_", "!_")
     pattern = "%" + term + "%"
+    if term and not order.startswith("exact_title"):
+        order = "exact_title DESC, " + order
     with connect() as connection:
         genre_ids=filter_genre_ids(connection,category,genre)
         if genre and not genre_ids:
@@ -312,7 +332,7 @@ def browse_catalog():
             WITH matches AS (
                 SELECT t.title_id,t.name,t.release_year,t.avg_rating,w.status AS watch_status,w.last_episode_id,
                     {external} AS external_score,
-                    lower(t.name)=lower(%(exact)s) AS exact_title,
+                    (lower(t.name)=lower(%(exact)s) OR t.title_id IN (SELECT title_id FROM title_alias WHERE lower(alias)=lower(%(exact)s))) AS exact_title,
                     w.added_at AS watch_added, COALESCE(w.updated_at,w.added_at) AS watch_updated
                 FROM title t
                 LEFT JOIN watchlist_entry w ON w.title_id=t.title_id AND w.user_id=%(user)s
@@ -328,13 +348,15 @@ def browse_catalog():
                       SELECT FROM credit WHERE title_id=t.title_id AND person_id=%(person)s))
                   AND (%(genre)s::text IS NULL OR EXISTS (
                       SELECT FROM title_genre tg WHERE tg.title_id=t.title_id AND tg.genre_id=ANY(%(genre_ids)s::bigint[])))
-                  AND (%(empty)s OR t.name ILIKE %(pattern)s ESCAPE '!'
-                    OR EXISTS (
-                        SELECT FROM title_genre tg JOIN genre g USING (genre_id)
-                        WHERE tg.title_id=t.title_id AND g.genre_name ILIKE %(pattern)s ESCAPE '!')
-                    OR EXISTS (
-                        SELECT FROM credit JOIN person USING (person_id)
-                        WHERE credit.title_id=t.title_id AND person.name ILIKE %(pattern)s ESCAPE '!'))
+                  AND (%(empty)s OR lower(t.name) LIKE lower(%(pattern)s) ESCAPE '!'
+                    OR (length(%(exact)s)>=4 AND lower(t.name) OPERATOR(public.%%) lower(%(exact)s))
+                    OR t.title_id IN (SELECT title_id FROM title_alias WHERE lower(alias) LIKE lower(%(pattern)s) ESCAPE '!' OR (length(%(exact)s)>=4 AND lower(alias) OPERATOR(public.%%) lower(%(exact)s)))
+                    OR t.title_id IN (
+                        SELECT tg.title_id FROM title_genre tg JOIN genre g USING (genre_id)
+                        WHERE g.genre_name ILIKE %(pattern)s ESCAPE '!')
+                    OR t.title_id IN (
+                        SELECT credit.title_id FROM credit JOIN person USING (person_id)
+                        WHERE person.name ILIKE %(pattern)s ESCAPE '!'))
             ), page_rows AS (
                 SELECT *, row_number() OVER (ORDER BY {order}) AS position
                 FROM matches ORDER BY {order} LIMIT 30 OFFSET %(offset)s
@@ -642,11 +664,37 @@ def catalog_quality():
         if check=="posters":
             index=artwork_index()
             rows=[{**row,"kind":"Missing poster link"} for row in connection.execute(
-                "SELECT title_id,name,release_year FROM title ORDER BY name,title_id"
+                "SELECT title_id,name,release_year FROM title WHERE NOT EXISTS (SELECT FROM poster_override p WHERE p.title_id=title.title_id) ORDER BY name,title_id"
             ) if str(row["title_id"]) not in index and row["name"] not in index][:100]
         else:
             rows=connection.execute(queries[check]).fetchall()
     return jsonify(rows)
+
+@app.post("/api/admin/catalog-quality/repair/<int(signed=True):title_id>")
+@admin
+def repair_title(title_id):
+    form=data()
+    synopsis=text_value(form.get("synopsis",""),20000)
+    poster=text_value(form.get("poster",""),2048)
+    source=text_value(form.get("source",""),2048)
+    if poster or source:
+        if any(urlparse(url).scheme!="https" or not urlparse(url).hostname for url in (poster,source)):
+            return fail("Enter HTTPS links for both the poster and its source.")
+    if not (synopsis or poster):
+        return fail("Enter a correction before saving.")
+    with connect() as connection:
+        connection.execute("SELECT set_config('screenshelf.admin_id', %s, true)",(str(g.user["user_id"]),))
+        if not connection.execute("SELECT title_id FROM title WHERE title_id=%s FOR UPDATE",(title_id,)).fetchone():
+            return fail("Title not found.",404)
+        if form.get("issue_id") is not None:
+            if not connection.execute("UPDATE catalog_issue SET resolved_at=now() WHERE issue_id=%s AND title_id=%s AND resolved_at IS NULL RETURNING issue_id",(integer(form["issue_id"]),title_id)).fetchone():
+                return fail("This report has already changed.",409)
+        if synopsis:
+            connection.execute("UPDATE title SET synopsis=%s WHERE title_id=%s",(synopsis,title_id))
+        if poster:
+            connection.execute("""INSERT INTO poster_override VALUES (%s,%s,%s)
+                ON CONFLICT(title_id) DO UPDATE SET poster_url=excluded.poster_url,source_url=excluded.source_url""",(title_id,poster,source))
+    return jsonify(ok=True)
 
 @app.patch("/api/admin/catalog-quality/<int:issue_id>")
 @admin

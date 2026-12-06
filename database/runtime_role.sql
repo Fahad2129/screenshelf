@@ -11,6 +11,8 @@ $$;
 GRANT USAGE ON SCHEMA screenshelf TO screenshelf_runtime;
 GRANT SELECT ON screenshelf.catalog, screenshelf.review_history TO screenshelf_runtime;
 GRANT SELECT ON screenshelf.title_review_summary, screenshelf.title_provider_identity TO screenshelf_runtime;
+GRANT SELECT ON screenshelf.title_alias TO screenshelf_runtime;
+GRANT SELECT, INSERT, UPDATE ON screenshelf.poster_override TO screenshelf_runtime;
 GRANT SELECT ON screenshelf.admin_audit TO screenshelf_runtime;
 GRANT SELECT ON screenshelf.external_rating TO screenshelf_runtime;
 GRANT SELECT, INSERT, DELETE ON screenshelf.recommendation_dismissal TO screenshelf_runtime;

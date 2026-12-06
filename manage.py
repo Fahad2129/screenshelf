@@ -265,6 +265,7 @@ with connect() as connection:
         connection.execute((root/"database/seed_progress_episodes.sql").read_text(encoding="utf-8-sig"))
         connection.execute((root/"database/seed_catalog_30000.sql").read_text(encoding="utf-8-sig"))
         connection.execute((root/"database/catalog_integrity.sql").read_text(encoding="utf-8-sig"))
+        connection.execute((root/"database/seed_catalog_repairs.sql").read_text(encoding="utf-8-sig"))
         loaded, ambiguous = load_provider_identities(connection)
         print(f"Added {loaded} provider IDs. Skipped {ambiguous} ambiguous source IDs.")
         print("Schema, application views, and seed are ready.")

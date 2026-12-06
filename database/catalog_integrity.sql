@@ -76,4 +76,17 @@ BEGIN
     END IF;
 END;
 $$;
+INSERT INTO screenshelf.title_alias(title_id,alias)
+SELECT title_id,'Shingeki no Kyojin' FROM screenshelf.title
+WHERE lower(name)='attack on titan' AND is_anime AND format='Series'
+ON CONFLICT DO NOTHING;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname='screenshelf_runtime') THEN
+        GRANT SELECT ON screenshelf.title_alias TO screenshelf_runtime;
+        GRANT SELECT, INSERT, UPDATE ON screenshelf.poster_override TO screenshelf_runtime;
+    END IF;
+END;
+$$;
 COMMIT;

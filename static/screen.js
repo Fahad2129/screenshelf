@@ -980,7 +980,7 @@ function renderSuggestions(items,query) {
     const term=(query||"").trim().toLowerCase();
     if(state.view!=="catalog"||term.length<2||search.value.trim().toLowerCase()!==term
         ||!field.contains(document.activeElement)) return;
-    const matches=items.filter(title=>title.name.toLowerCase().includes(term)).slice(0,5);
+    const matches=items.slice(0,5);
     suggestions.replaceChildren(...matches.map(title=>{
         const result=button("",()=>{
             search.focus({preventScroll:true});
@@ -1622,6 +1622,27 @@ const resources={
 };
 const labels={title_id:"Title",person_id:"Person",role_type:"Role",is_anime:"Anime",runtime_min:"Runtime (minutes)",as_of_date:"Reporting date (if known)",gross_amount:"Gross amount",air_date:"Air date",birth_date:"Birth date",character_name:"Character",genre_name:"Genre",release_year:"Release year",season_no:"Season",episode_no:"Episode",duration_min:"Duration (minutes)",age_rating:"Age rating"};
 function labelFor(name){return labels[name]||name.replaceAll("_"," ").replace(/^./,s=>s.toUpperCase());}
+function repairQuality(record) {
+    const form=$("editor-form");
+    form.replaceChildren();
+    $("editor-heading").textContent="Repair "+record.name;
+    field(form,"Replacement synopsis","synopsis","textarea");
+    field(form,"Replacement poster URL","poster","url");
+    field(form,"Poster source page","source","url");
+    const {error,submit}=formFooter(form,record.issue_id?"Save and resolve report":"Save correction");
+    form.onsubmit=async event=>{
+        event.preventDefault();
+        await busy(submit,async()=>{
+            try {
+                await api("admin/catalog-quality/repair/"+record.title_id,"POST",
+                    {...Object.fromEntries(new FormData(form)),issue_id:record.issue_id});
+                await closeDialog($("editor"));
+                await loadAdmin();
+            } catch(problem) {error.textContent=problem.message;}
+        });
+    };
+    openDialog($("editor"));
+}
 async function loadAdmin() {
     const name=$("admin-resource").value,definition=resources[name];
     const request=++adminRequest;
@@ -1655,6 +1676,7 @@ async function loadAdmin() {
                     await showDetails(detail.title,detail);
                 }),"text-button"));
                 const actions=el("td");
+                actions.append(button("Repair",()=>repairQuality(record),"outline"));
                 if(record.issue_id) {
                     const resolve=button("Resolve",()=>busy(resolve,async()=>{
                         await api("admin/catalog-quality/"+record.issue_id,"PATCH");

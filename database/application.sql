@@ -131,14 +131,29 @@ END;
 $$;
 CREATE OR REPLACE TRIGGER admin_change AFTER INSERT OR DELETE ON screenshelf.title_genre
 FOR EACH ROW EXECUTE FUNCTION screenshelf.record_admin_change('title_id', 'genre_id');
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
+CREATE INDEX IF NOT EXISTS title_search_trgm ON screenshelf.title USING gin (lower(name) public.gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS title_home_new ON screenshelf.title(release_year DESC NULLS LAST,name,title_id);
+CREATE INDEX IF NOT EXISTS title_home_top ON screenshelf.title(avg_rating DESC NULLS LAST,name,title_id);
+CREATE INDEX IF NOT EXISTS title_home_anime ON screenshelf.title(avg_rating DESC NULLS LAST,name,title_id) WHERE is_anime;
+CREATE TABLE IF NOT EXISTS screenshelf.title_alias (
+    title_id bigint REFERENCES screenshelf.title ON DELETE CASCADE,
+    alias text NOT NULL, PRIMARY KEY(title_id,alias)
+);
+CREATE TABLE IF NOT EXISTS screenshelf.poster_override (
+    title_id bigint PRIMARY KEY REFERENCES screenshelf.title ON DELETE CASCADE,
+    poster_url text NOT NULL, source_url text NOT NULL
+);
+CREATE OR REPLACE TRIGGER admin_change AFTER INSERT OR UPDATE OR DELETE ON screenshelf.poster_override
+FOR EACH ROW EXECUTE FUNCTION screenshelf.record_admin_change('title_id');
 CREATE OR REPLACE VIEW screenshelf.catalog AS
 SELECT t.*,
     ARRAY(SELECT g.genre_name FROM screenshelf.genre g
           JOIN screenshelf.title_genre tg USING (genre_id)
           WHERE tg.title_id=t.title_id ORDER BY g.genre_name) AS genres,
     (SELECT count(*) FROM screenshelf.episode e WHERE e.title_id=t.title_id) AS episode_count,
-    (SELECT count(*) FROM screenshelf.review r WHERE r.title_id=t.title_id) AS review_count
-FROM screenshelf.title t;
+    (SELECT count(*) FROM screenshelf.review r WHERE r.title_id=t.title_id) AS review_count, p.poster_url, p.source_url AS poster_source
+FROM screenshelf.title t LEFT JOIN screenshelf.poster_override p USING(title_id);
 CREATE OR REPLACE VIEW screenshelf.review_history AS
 SELECT r.*, t.name AS title_name, u.username
 FROM screenshelf.review r
