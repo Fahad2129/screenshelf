@@ -4,7 +4,7 @@ All values shown as %s are bound through psycopg. Browser input is never concate
 
 ## Discover and My watchlist — Read
 
-Genre menus query `GENRE` and use `EXISTS` over `TITLE_GENRE JOIN TITLE` to find assignments for the selected media type. The catalog and box office resolve a submitted genre name or ID to allowed genre IDs and filter by `TITLE_GENRE.genre_id`. Setup merges known spelling variants into canonical genres after loading the seed snapshots.
+Genre menus query `GENRE` and use `EXISTS` over `TITLE_GENRE JOIN TITLE` to find assignments for the selected media type. The catalog and box office resolve a submitted genre name or ID to allowed genre IDs and filter by `TITLE_GENRE.genre_id`. The external SQL export maps source genre names before loading them.
 
 The browser uses `GET /api/catalog` for server-side search and 30-title pages. The query binds the search pattern and uses `EXISTS` subqueries for genres and credited people, so multiple matching credits do not repeat a title. An exact person ID powers the filmography links. The watchlist dashboard groups the signed-in user's entries by status, and selecting a status filters the page. The legacy all-title endpoint serves the admin title selector.
 
@@ -140,7 +140,7 @@ The title lock serializes concurrent assignment. Delete and reinsert happen in a
 
 ## Setup and administration commands
 
-manage.py checks pg_database for the configured database and creates it if absent. The database name is composed as an identifier. It checks to_regclass('screenshelf.title') before loading schema.sql, then loads application.sql and seed.sql.
+manage.py checks pg_database for the configured database and creates it if absent. The database name is composed as an identifier. Setup and upgrade check to_regclass('screenshelf.title'), then apply schema.sql when needed, application.sql, and catalog_integrity.sql. Catalog rows are loaded separately from the generated external SQL export.
 
 The explicit admin command runs:
 
@@ -148,4 +148,4 @@ The explicit admin command runs:
 UPDATE users SET role='Admin' WHERE lower(email)=lower(%s);
 ```
 
-Full DDL, trigger bodies, procedure bodies, and seed INSERT statements are provided in the database directory.
+Full DDL, trigger bodies, and procedure bodies are provided in the database directory. Catalog rows come from the external SQL export.

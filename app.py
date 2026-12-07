@@ -214,7 +214,9 @@ def artwork_index():
 def add_artwork(rows):
     index = artwork_index()
     for row in rows:
-        asset = index.get(str(row["title_id"])) or index.get(row["name"])
+        # Anime posters now come from the database-backed poster_override path.
+        # Keep the legacy artwork index as a fallback for non-anime titles only.
+        asset = None if row.get("is_anime") else (index.get(str(row["title_id"])) or index.get(row["name"]))
         if row.get("poster_url"):
             asset = {"url":row["poster_url"],"source":row["poster_source"]}
         if asset:
@@ -862,12 +864,12 @@ def data_error(error):
 
 @app.errorhandler(psycopg.OperationalError)
 def connection_error(error):
-    app.logger.error("PostgreSQL connection failed (%s)",type(error).__name__)
+    app.logger.error("PostgreSQL connection failed (%s): %s", type(error).__name__, error)
     return fail("Database unavailable. Check your PostgreSQL connection.",503)
 
 @app.errorhandler(psycopg.DatabaseError)
 def database_error(error):
-    app.logger.error("Database operation failed (%s)", error.sqlstate)
+    app.logger.error("Database operation failed (%s): %s", error.sqlstate, error.diag.message_primary)
     return fail("The operation could not be completed. Please retry.", 503)
 
 @app.errorhandler(HTTPException)

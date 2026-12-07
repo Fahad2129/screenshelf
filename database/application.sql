@@ -146,14 +146,39 @@ CREATE TABLE IF NOT EXISTS screenshelf.poster_override (
 );
 CREATE OR REPLACE TRIGGER admin_change AFTER INSERT OR UPDATE OR DELETE ON screenshelf.poster_override
 FOR EACH ROW EXECUTE FUNCTION screenshelf.record_admin_change('title_id');
-CREATE OR REPLACE VIEW screenshelf.catalog AS
-SELECT t.*,
-    ARRAY(SELECT g.genre_name FROM screenshelf.genre g
-          JOIN screenshelf.title_genre tg USING (genre_id)
-          WHERE tg.title_id=t.title_id ORDER BY g.genre_name) AS genres,
-    (SELECT count(*) FROM screenshelf.episode e WHERE e.title_id=t.title_id) AS episode_count,
-    (SELECT count(*) FROM screenshelf.review r WHERE r.title_id=t.title_id) AS review_count, p.poster_url, p.source_url AS poster_source
-FROM screenshelf.title t LEFT JOIN screenshelf.poster_override p USING(title_id);
+-- Older databases may have an extra title.poster_url column, which changes
+-- the expanded t.* projection. Recreate this derived view to avoid positional
+-- column-renaming failures during upgrades.
+DROP VIEW IF EXISTS screenshelf.catalog;
+DO $$
+DECLARE
+    poster_expression text;
+BEGIN
+    poster_expression := CASE
+        WHEN EXISTS (
+            SELECT FROM information_schema.columns
+            WHERE table_schema='screenshelf' AND table_name='title' AND column_name='poster_url'
+        ) THEN 'COALESCE(p.poster_url, t.poster_url)'
+        ELSE 'p.poster_url'
+    END;
+    EXECUTE format($view$
+        CREATE VIEW screenshelf.catalog AS
+        SELECT t.title_id, t.name, t.format, t.is_anime, t.release_year, t.synopsis,
+            t.runtime_min, t.age_rating, t.status, t.avg_rating,
+            ARRAY(SELECT g.genre_name FROM screenshelf.genre g
+                  JOIN screenshelf.title_genre tg USING (genre_id)
+                  WHERE tg.title_id=t.title_id ORDER BY g.genre_name) AS genres,
+            (SELECT count(*) FROM screenshelf.episode e WHERE e.title_id=t.title_id) AS episode_count,
+            (SELECT count(*) FROM screenshelf.review r WHERE r.title_id=t.title_id) AS review_count,
+            %s AS poster_url, p.source_url AS poster_source
+        FROM screenshelf.title t
+        LEFT JOIN screenshelf.poster_override p USING(title_id)
+    $view$, poster_expression);
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'screenshelf_runtime') THEN
+        GRANT SELECT ON screenshelf.catalog TO screenshelf_runtime;
+    END IF;
+END;
+$$;
 CREATE OR REPLACE VIEW screenshelf.review_history AS
 SELECT r.*, t.name AS title_name, u.username
 FROM screenshelf.review r

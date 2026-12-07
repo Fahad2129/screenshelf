@@ -39,7 +39,7 @@ Sources: [IMDb watchlists](https://help.imdb.com/article/imdb/track-movies-tv/wa
 - Deleting a title removes its related episodes, reviews, watchlist entries, credits, genres, and box office records. The interface asks for confirmation.
 - Deleting an episode clears references to it from progress while keeping the watchlist entry.
 
-A Completed status records the member's choice. Episode counts in the seed are partial for most series, so the app does not infer completion from the final imported episode.
+A Completed status records the member's choice. Episode counts in the imported catalog may be partial for series, so the app does not infer completion from the final imported episode.
 
 ## 3. Data model and entity count
 
@@ -51,7 +51,7 @@ See schema.md for the updated Crow's Foot ERD, full relational schema, attribute
 
 ## 4. Database design and implementation
 
-PostgreSQL stores all application records. The base schema is created by database/schema.sql; database/application.sql adds application tables and views; database/catalog_integrity.sql adds the live review-summary view, provider identity table, and integrity procedure. Seed scripts populate the reproducible public catalog.
+PostgreSQL stores all application records. The base schema is created by database/schema.sql; database/application.sql adds application tables and views; database/catalog_integrity.sql adds the live review-summary view, provider identity table, and integrity procedure. The catalog is generated in the external catalog project and loaded from its SQL export.
 
 ### Normalization
 
@@ -65,7 +65,7 @@ The view's genre array is a presentation result derived from normalized relation
 
 ### Constraints, procedures, triggers, views
 
-- Primary keys use identity columns. Negative seed IDs keep imported starter records separate from generated positive IDs.
+- Primary keys use identity columns. The catalog import resets the ID sequences above the imported title and person IDs.
 - Foreign keys enforce referential integrity. Composite episode/progress keys prevent cross-title progress.
 - CHECK constraints restrict ratings, numeric ranges, currencies, and empty required names.
 - UNIQUE constraints prevent duplicate personal records, episode numbering, and duplicate credits.
@@ -138,7 +138,7 @@ See queries.md for endpoint mappings, actual SQL patterns, purpose, and CRUD cla
 
 ## 7. Sample data and validation
 
-The combined seeds contain 30,000 titles (16,114 movies, 8,115 scripted TV series, and 5,771 anime titles), 6,713 episodes, 105,893 credits, and 4,800 box office records across 1,634 films. Box office snapshots cite the publisher and record the retrieval date. The catalog expansions include synopsis excerpts, film directors, lead television cast, and available Japanese voice cast and anime staff. Chernobyl has all five episodes. Selected TV series have up to three sample episodes for progress tracking. [The Movies Dataset](https://www.kaggle.com/datasets/rounakbanik/the-movies-dataset) · [TVmaze](https://www.tvmaze.com/api) · [AniList](https://anilist.co/) · [Box Office Mojo](https://www.boxofficemojo.com/chart/ww_top_lifetime_gross/)
+The external SQL export contains 35,647 titles, 382,658 episodes, 274,351 credits, and 82,179 genre links. It includes synopsis excerpts, selected film and television credits, and sourced poster links. Source data include [The Movies Dataset](https://www.kaggle.com/datasets/rounakbanik/the-movies-dataset), [TVmaze](https://www.tvmaze.com/api), and [AniList](https://anilist.co/).
 
 The integration suite uses a separate verification database. It covers registration, password hashing, login, logout, CSRF enforcement, member/admin separation, profile updates, watchlist upserts and deletion, cross-title episode rejection, review creation/edit/deletion, duplicates, rating bounds, ownership, trigger averages, and admin resource CRUD. It cleans up its test accounts and catalog records.
 
@@ -160,7 +160,7 @@ Assisted implementation has been produced in this workspace. Attribute contribut
 | Deliverable | Status |
 | --- | --- |
 | PostgreSQL DDL, constraints, procedure, trigger, views | Implemented |
-| Runnable local application and setup/seed commands | Implemented |
+| Runnable local application and schema setup with external catalog import | Implemented |
 | Accounts, personal progress, review CRUD, admin functions | Implemented |
 | Updated ERD and relational schema | Included in schema.md |
 | Normalization and deliberate redundancy explanation | Included |

@@ -1,4 +1,4 @@
-"""Publish frontend assets and initialize the hosted production catalog."""
+"""Publish frontend assets and initialize the hosted production schema."""
 
 import os
 from pathlib import Path
