@@ -13,7 +13,7 @@ if (os.getenv("DATABASE_URL") or os.getenv("ALLOW_LOCAL_DB_TESTS") != "1"
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from app import app
 from db import connect
-from recommendation_model import SIGNALS_SQL
+from recommendation_model import POPULAR_RANKING_VERSION, SIGNALS_SQL
 
 class GenreOptions(unittest.TestCase):
     def test_genre_options_are_scoped_to_media_type(self):
@@ -171,6 +171,7 @@ class Journeys(unittest.TestCase):
                 (user["user_id"],),
             ).fetchone()["count"]
         self.assertEqual(cached_again,cached)
+        self.assertTrue(cached_again["model_version"].endswith(":" + POPULAR_RANKING_VERSION))
         self.assertGreater(impression_count_again,impression_count)
         pick_id=picks[0]["title_id"]
         self.assertEqual(send(f"recommendations/{pick_id}/dismiss","PUT").status_code,200)

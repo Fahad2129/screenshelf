@@ -15,6 +15,7 @@ POPULAR_SIZE = 12
 CACHE_TTL_HOURS = 24
 OPEN_EVENTS_TO_INVALIDATE = 3
 MIN_CACHED_ITEMS_AFTER_FILTER = 12
+POPULAR_RANKING_VERSION = "harvest-box-office-v2"
 
 
 def cache_is_fresh(cache, model_version, now, new_events):
@@ -368,8 +369,9 @@ WITH liked AS (
     SELECT DISTINCT ON (title_id) title_id,gross_amount
     FROM box_office
     WHERE region='Worldwide' AND currency='USD' AND gross_amount>0
-      AND source LIKE 'https://www.boxofficemojo.com/title/%%'
-    ORDER BY title_id,retrieved_on DESC,as_of_date DESC NULLS LAST,box_office_id DESC
+      AND source IN ('TMDB','Wikidata')
+    ORDER BY title_id,retrieved_on DESC,as_of_date DESC NULLS LAST,
+             CASE source WHEN 'TMDB' THEN 0 ELSE 1 END,box_office_id DESC
 ), ranked AS (
     SELECT t.title_id,
            0.60 * COALESCE(
@@ -505,6 +507,7 @@ def recommendations_for_member(connection, user_id, similar_title_id=None):
         "SELECT model_version FROM recommender_model_state WHERE singleton=true"
     ).fetchone()
     model_version = state["model_version"] if state else None
+    cache_version = "{}:{}".format(model_version or "catalog", POPULAR_RANKING_VERSION)
     if similar_title_id is not None:
         return _similar_recommendations(
             connection, user_id, similar_title_id, model_version, started
@@ -540,7 +543,7 @@ def recommendations_for_member(connection, user_id, similar_title_id=None):
             "computed_at": cache["computed_at"],
         }
         now = datetime.now(timezone.utc)
-        if cache_is_fresh(freshness, model_version, now, new_events):
+        if cache_is_fresh(freshness, cache_version, now, new_events):
             known_ids = _known_ids(connection, user_id)
             stored_ids = {
                 int(item["title_id"])
@@ -620,7 +623,7 @@ def recommendations_for_member(connection, user_id, similar_title_id=None):
                WHERE user_id=%s AND event_type<>'impression'""",
             (user_id,),
         ).fetchone()["id"]
-        _record_cache(connection, user_id, response, model_version, latest_event)
+        _record_cache(connection, user_id, response, cache_version, latest_event)
     _log_request(started, False)
     return response
 

@@ -67,3 +67,4 @@ Training requires the schema-owner account. `python manage.py train_embeddings
 --dry-run` computes statistics without writing model rows; `--no-synopsis` omits
 sentence embeddings. `python manage.py eval_recommender` evaluates locally against
 the disposable `screenshelf_verification` database and performs no model writes.
+Popularity includes the latest positive Worldwide USD box-office report from TMDB or Wikidata. When both have the same report dates, TMDB is preferred. This updates the existing popularity fallback and invalidates cached recommendation rows; it does not change the trained embeddings or personalization weights. Run `python manage.py train_embeddings` after importing a new catalog to include new titles in title-neighbor recommendations.
