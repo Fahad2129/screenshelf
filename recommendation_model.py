@@ -15,7 +15,7 @@ POPULAR_SIZE = 12
 CACHE_TTL_HOURS = 24
 OPEN_EVENTS_TO_INVALIDATE = 3
 MIN_CACHED_ITEMS_AFTER_FILTER = 12
-POPULAR_RANKING_VERSION = "harvest-box-office-v2"
+POPULAR_RANKING_VERSION = "tmdb-box-office-v3"
 
 
 def cache_is_fresh(cache, model_version, now, new_events):
@@ -369,9 +369,9 @@ WITH liked AS (
     SELECT DISTINCT ON (title_id) title_id,gross_amount
     FROM box_office
     WHERE region='Worldwide' AND currency='USD' AND gross_amount>0
-      AND source IN ('TMDB','Wikidata')
+      AND source='TMDB'
     ORDER BY title_id,retrieved_on DESC,as_of_date DESC NULLS LAST,
-             CASE source WHEN 'TMDB' THEN 0 ELSE 1 END,box_office_id DESC
+             box_office_id DESC
 ), ranked AS (
     SELECT t.title_id,
            0.60 * COALESCE(

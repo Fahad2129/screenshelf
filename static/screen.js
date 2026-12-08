@@ -941,7 +941,7 @@ async function loadBoxOffice() {
         if(controller.signal.aborted||state.view!=="box-office") return;
         updateBoxOptions("market",response.markets,"All markets","Worldwide");
         updateBoxOptions("currency",response.currencies,null,"USD");
-        updateBoxOptions("source",response.sources,"All sources","");
+        updateBoxOptions("source",response.sources,null,"TMDB");
         $("result-count").textContent=response.records.toLocaleString()+" reports";
         $("box-office-summary").replaceChildren(
             el("strong",response.movies.toLocaleString()),el("span","movies with matching reports"),
@@ -976,7 +976,7 @@ async function loadBoxOffice() {
         $("box-office-page-label").textContent="Page "+response.page+" of "+pages;
         $("box-office-prev").disabled=response.page<=1;
         $("box-office-next").disabled=response.page>=pages;
-        $("box-office-caption").textContent="Latest available report for each source and market; ranks compare the selected currency.";
+        $("box-office-caption").textContent="Latest TMDB report for each movie; all-market results prefer Worldwide USD.";
     } catch(error) {
         if(error.name!=="AbortError") throw error;
     } finally {
@@ -1209,18 +1209,15 @@ function compareGrosses(movies) {
     const markets=movies.map(movie=>{
         const rows=new Map();
         for(const row of movie.box_office) {
-            const match=row.source.match(/^https:\/\/www\.boxofficemojo\.com\/(title|releasegroup)\//);
-            if(!match||row.currency!=="USD") continue;
-            const key=JSON.stringify([match[1],row.region,row.as_of_date,row.retrieved_on]);
+            if(row.source!=="TMDB") continue;
+            const key=JSON.stringify([row.region,row.currency]);
             if(!rows.has(key)||row.box_office_id>rows.get(key).box_office_id) rows.set(key,row);
         }
         return rows;
     });
     return [...markets[0]].flatMap(([key,left])=>{
         const right=markets[1].get(key);
-        if(!right) return [];
-        const type=JSON.parse(key)[0]==="title"?"Lifetime":"Release group";
-        return [[type+" · "+left.region,left,right]];
+        return right?[[left.region+" · "+left.currency,left,right]]:[];
     });
 }
 async function openComparison() {
@@ -1279,16 +1276,14 @@ async function openComparison() {
         addRow("Rating",titles.map(rating));
         const grosses=compareGrosses(movies);
         for(const [label,left,right] of grosses) {
-            addRow(label,[left,right].map(row=>{
-                const source=el("a",usd.format(Number(row.gross_amount))+" ↗");
-                source.href=row.source;source.target="_blank";source.rel="noopener noreferrer";
-                return source;
-            }));
+            addRow(label,[left,right].map(row=>new Intl.NumberFormat(undefined,{
+                style:"currency",currency:row.currency,currencyDisplay:"code"
+            }).format(Number(row.gross_amount))));
         }
         table.append(thead,body);
         const wrap=el("div","","table-wrap");wrap.append(table);
         content.replaceChildren(wrap);
-        if(!grosses.length) content.append(el("p","These films have no box-office figures with matching markets and reporting scope.","muted"));
+        if(!grosses.length) content.append(el("p","These films have no TMDB figures for a matching market and currency.","muted"));
     } catch(error) { if(dialog.open) content.textContent=error.message; }
 }
 $("open-compare").onclick=openComparison;

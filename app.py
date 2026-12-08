@@ -249,7 +249,7 @@ def home_catalog():
                 UNION ALL SELECT 'anime', * FROM anime
             )
             SELECT picks.shelf,t.title_id,t.name,t.format,t.is_anime,t.release_year,t.avg_rating,
-                   c.synopsis,c.genres
+                   c.synopsis,c.genres,c.poster_url,c.poster_source
             FROM picks JOIN title t USING (title_id)
             LEFT JOIN catalog c ON c.title_id=t.title_id
             ORDER BY picks.shelf,picks.position
@@ -408,7 +408,6 @@ def genres():
 def box_office_explorer():
     market = request.args.get("market", "Worldwide")[:100]
     currency = request.args.get("currency", "USD")[:3].upper()
-    source = request.args.get("source", "")[:40]
     genre = request.args.get("genre") or None
     query = request.args.get("q", "").strip()[:120]
     year_from = request.args.get("year_from", type=int)
@@ -431,7 +430,7 @@ def box_office_explorer():
             WHERE t.format='Movie'
               AND (%(market)s::text IS NULL OR b.region=%(market)s)
               AND (%(currency)s::text IS NULL OR b.currency=%(currency)s)
-              AND (%(source)s::text IS NULL OR b.source=%(source)s)
+              AND b.source='TMDB'
               AND (%(year_from)s::int IS NULL OR t.release_year >= %(year_from)s)
               AND (%(year_to)s::int IS NULL OR t.release_year <= %(year_to)s)
               AND (%(genre)s::text IS NULL OR EXISTS (
@@ -442,7 +441,7 @@ def box_office_explorer():
         """
         latest = """
             WITH latest AS (
-                SELECT DISTINCT ON (b.title_id,b.region,b.currency,b.source)
+                SELECT DISTINCT ON (b.title_id)
                        b.box_office_id,b.title_id,t.name,t.release_year,b.region,b.gross_amount,
                        b.currency,b.as_of_date,b.retrieved_on,b.source,c.poster_url,c.poster_source,
                        CASE WHEN %(query)s='' THEN 0.0
@@ -451,11 +450,12 @@ def box_office_explorer():
                 FROM box_office b JOIN title t USING (title_id)
                 LEFT JOIN catalog c USING (title_id)
                 """ + filters + """
-                ORDER BY b.title_id,b.region,b.currency,b.source,b.retrieved_on DESC,
-                         b.as_of_date DESC NULLS LAST,b.box_office_id DESC
+                ORDER BY b.title_id,CASE WHEN b.region='Worldwide' THEN 0 ELSE 1 END,
+                         CASE WHEN b.currency='USD' THEN 0 ELSE 1 END,
+                         b.retrieved_on DESC,b.as_of_date DESC NULLS LAST,b.box_office_id DESC
             )
         """
-        params = {"market": market or None, "currency": currency or None, "source": source or None,
+        params = {"market": market or None, "currency": currency or None,
                   "year_from": year_from, "year_to": year_to, "genre": genre,
                   "genre_ids": genre_ids, "query": query, "pattern": pattern}
         total = connection.execute(latest + "SELECT count(*) AS records,count(DISTINCT title_id) AS movies FROM latest", params).fetchone()
@@ -468,9 +468,9 @@ def box_office_explorer():
             ORDER BY """ + order + " LIMIT 48 OFFSET %(offset)s",
             {**params, "offset": (page - 1) * 48}).fetchall()
         options = connection.execute("""
-            SELECT array(SELECT DISTINCT region FROM box_office ORDER BY region) AS markets,
-                   array(SELECT DISTINCT currency FROM box_office ORDER BY currency) AS currencies,
-                   array(SELECT DISTINCT source FROM box_office ORDER BY source) AS sources
+            SELECT array(SELECT DISTINCT region FROM box_office WHERE source='TMDB' ORDER BY region) AS markets,
+                   array(SELECT DISTINCT currency FROM box_office WHERE source='TMDB' ORDER BY currency) AS currencies,
+                   ARRAY['TMDB']::text[] AS sources
         """).fetchone()
     items = add_artwork(rows)
     return jsonify(items=items, records=total["records"], movies=total["movies"],
@@ -586,7 +586,7 @@ def detail(title_id):
             "SELECT c.*,p.name FROM credit c JOIN person p USING(person_id) WHERE c.title_id=%s ORDER BY role_type,name",
             (title_id,),
         ).fetchall()
-        box = connection.execute("SELECT * FROM box_office WHERE title_id=%s ORDER BY region,as_of_date DESC",(title_id,)).fetchall()
+        box = connection.execute("SELECT DISTINCT ON (region,currency) * FROM box_office WHERE title_id=%s AND source='TMDB' ORDER BY region,currency,retrieved_on DESC,as_of_date DESC NULLS LAST,box_office_id DESC",(title_id,)).fetchall()
         reviews = connection.execute("SELECT * FROM review_history WHERE title_id=%s ORDER BY created_at DESC",(title_id,)).fetchall()
         ratings = connection.execute("SELECT rating,count(*) AS total FROM review WHERE title_id=%s GROUP BY rating ORDER BY rating",
                                      (title_id,)).fetchall()

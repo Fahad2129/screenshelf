@@ -40,8 +40,8 @@ The share action copies a URL containing the title's primary key. The applicatio
 ## Discovery and comparison
 
 - The catalog binds genre, release-year range, runtime range, and box-office availability filters. Under the default sort, a case-insensitive exact title match precedes other matches. Watchlist sorting uses added_at or updated_at, falling back to added_at for older rows.
-- Box Office selects the latest observation per film for one USD market and Box Office Mojo gross type. A window function ranks the selected figures by gross. Lifetime and release-group figures have separate rankings.
-- A two-film comparison reads each film's detail endpoint. The UI aligns box-office figures only when market, currency, gross type, and recorded dates match.
+- Box Office displays TMDB figures only. It selects the latest row per movie for the selected market and currency; when all markets are selected, it prefers Worldwide and then USD so a movie appears once. Gross rankings never compare different currencies.
+- A two-film comparison reads each film's detail endpoint and aligns the latest TMDB figure by market and currency.
 - Continue watching reads the signed-in user's Watching entries. A lateral query finds the next available episode by season and episode number. Catalog episode counts describe available metadata.
 - The Reviews tab groups review rows by rating in PostgreSQL and displays the distribution alongside the existing title average.
 - Title details fetch sourced audience scores with `SELECT provider, score, vote_count, source_url, retrieved_on FROM external_rating WHERE title_id=%s ORDER BY provider`. The review trigger calculates the ScreenShelf average from local review rows. External scores never enter that average.
