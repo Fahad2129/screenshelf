@@ -294,8 +294,8 @@ def browse_catalog():
     exact = request.args.get("q", "").strip()[:150]
     term = exact.replace("!", "!!").replace("%", "!%").replace("_", "!_")
     pattern = "%" + term + "%"
-    if term and not order.startswith("exact_title"):
-        order = "exact_title DESC, " + order
+    if term:
+        order = "exact_title DESC, search_score DESC, " + order.replace("exact_title DESC, ", "", 1)
     with connect() as connection:
         genre_ids=filter_genre_ids(connection,category,genre)
         if genre and not genre_ids:
@@ -337,6 +337,19 @@ def browse_catalog():
                 SELECT t.title_id,t.name,t.release_year,t.avg_rating,w.status AS watch_status,w.last_episode_id,
                     {external} AS external_score,
                     (lower(t.name)=lower(%(exact)s) OR t.title_id IN (SELECT title_id FROM title_alias WHERE lower(alias)=lower(%(exact)s))) AS exact_title,
+                    CASE WHEN %(empty)s THEN 0.0::real ELSE greatest(
+                        public.similarity(lower(t.name),lower(%(exact)s)),
+                        public.word_similarity(lower(%(exact)s),lower(t.name)),
+                        COALESCE((SELECT max(greatest(public.similarity(lower(a.alias),lower(%(exact)s)),
+                            public.word_similarity(lower(%(exact)s),lower(a.alias))))
+                            FROM title_alias a WHERE a.title_id=t.title_id),0.0),
+                        COALESCE((SELECT max(greatest(public.similarity(lower(g.genre_name),lower(%(exact)s)),
+                            public.word_similarity(lower(%(exact)s),lower(g.genre_name))))
+                            FROM title_genre tg JOIN genre g USING (genre_id) WHERE tg.title_id=t.title_id),0.0),
+                        COALESCE((SELECT max(greatest(public.similarity(lower(p.name),lower(%(exact)s)),
+                            public.word_similarity(lower(%(exact)s),lower(p.name))))
+                            FROM credit cr JOIN person p USING (person_id) WHERE cr.title_id=t.title_id),0.0)
+                    ) END AS search_score,
                     w.added_at AS watch_added, COALESCE(w.updated_at,w.added_at) AS watch_updated
                 FROM title t
                 LEFT JOIN watchlist_entry w ON w.title_id=t.title_id AND w.user_id=%(user)s
@@ -357,10 +370,10 @@ def browse_catalog():
                     OR t.title_id IN (SELECT title_id FROM title_alias WHERE lower(alias) LIKE lower(%(pattern)s) ESCAPE '!' OR (length(%(exact)s)>=4 AND lower(alias) OPERATOR(public.%%) lower(%(exact)s)))
                     OR t.title_id IN (
                         SELECT tg.title_id FROM title_genre tg JOIN genre g USING (genre_id)
-                        WHERE g.genre_name ILIKE %(pattern)s ESCAPE '!')
+                        WHERE g.genre_name ILIKE %(pattern)s ESCAPE '!' OR (length(%(exact)s)>=4 AND lower(g.genre_name) OPERATOR(public.%%) lower(%(exact)s)))
                     OR t.title_id IN (
                         SELECT credit.title_id FROM credit JOIN person USING (person_id)
-                        WHERE person.name ILIKE %(pattern)s ESCAPE '!'))
+                        WHERE person.name ILIKE %(pattern)s ESCAPE '!' OR (length(%(exact)s)>=4 AND lower(person.name) OPERATOR(public.%%) lower(%(exact)s))))
             ), page_rows AS (
                 SELECT *, row_number() OVER (ORDER BY {order}) AS position
                 FROM matches ORDER BY {order} LIMIT 30 OFFSET %(offset)s

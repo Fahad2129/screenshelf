@@ -6,7 +6,7 @@ All values shown as %s are bound through psycopg. Browser input is never concate
 
 Genre menus query `GENRE` and use `EXISTS` over `TITLE_GENRE JOIN TITLE` to find assignments for the selected media type. The catalog and box office resolve a submitted genre name or ID to allowed genre IDs and filter by `TITLE_GENRE.genre_id`. The external SQL export maps source genre names before loading them.
 
-The browser uses `GET /api/catalog` for server-side search and 30-title pages. The query binds the search pattern and uses `EXISTS` subqueries for genres and credited people, so multiple matching credits do not repeat a title. An exact person ID powers the filmography links. The watchlist dashboard groups the signed-in user's entries by status, and selecting a status filters the page. The legacy all-title endpoint serves the admin title selector.
+The browser uses `GET /api/catalog` for server-side search and 30-title pages. Search ranks exact title matches first, then title, alias, genre, and credited-person similarity; the selected sort breaks relevance ties. The query uses `EXISTS` subqueries for genre and credit matching, so multiple matching credits do not repeat a title. An exact person ID powers the filmography links. The watchlist dashboard groups the signed-in user's entries by status, and selecting a status filters the page. The legacy all-title endpoint serves the admin title selector.
 
 The catalog view builds genres and counts from related tables. db.py joins it to only the signed-in user's watchlist:
 
