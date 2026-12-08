@@ -216,9 +216,11 @@ def add_artwork(rows):
     for row in rows:
         # Anime posters now come from the database-backed poster_override path.
         # Keep the legacy artwork index as a fallback for non-anime titles only.
-        asset = None if row.get("is_anime") else (index.get(str(row["title_id"])) or index.get(row["name"]))
+        legacy = None if row.get("is_anime") else (index.get(str(row["title_id"])) or index.get(row["name"]))
+        asset = legacy
         if row.get("poster_url"):
-            asset = {"url":row["poster_url"],"source":row["poster_source"]}
+            asset = {"url":row["poster_url"],"source":row["poster_source"],
+                     "fallback_url":legacy.get("url") if legacy else None}
         if asset:
             row["artwork"] = asset
     return rows
@@ -249,7 +251,7 @@ def home_catalog():
             SELECT picks.shelf,t.title_id,t.name,t.format,t.is_anime,t.release_year,t.avg_rating,
                    c.synopsis,c.genres
             FROM picks JOIN title t USING (title_id)
-            LEFT JOIN catalog c ON c.title_id=t.title_id AND picks.shelf='featured'
+            LEFT JOIN catalog c ON c.title_id=t.title_id
             ORDER BY picks.shelf,picks.position
         """, {"names":["Inception","The Last of Us","Attack on Titan"]}).fetchall()
     shelves = {key:[] for key in ("featured","rated","latest","anime")}

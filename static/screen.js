@@ -156,6 +156,7 @@ function artwork(frame,title,eager=false,onReady) {
     const image=new Image();
     image.alt=title.name+" promotional artwork";
     image.loading=eager?"eager":"lazy";
+    image.fetchPriority=eager?"high":"auto";
     image.decoding="async";
     image.referrerPolicy="no-referrer";
     const ready=()=>{
