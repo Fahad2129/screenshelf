@@ -1450,7 +1450,29 @@ function renderDetail() {
             })));
         }
     }
-    if(d.episodes.length)overview.append(section("Episodes in the catalog",d.episodes.map(e=>[e.name,"S"+e.season_no+" · E"+e.episode_no])));
+    if(d.episodes.length) {
+        const episodeSection=el("section","","detail-section season-list");
+        episodeSection.append(el("h3","Episodes in the catalog"));
+        const seasons=new Map();
+        for(const episode of d.episodes) {
+            const number=Number(episode.season_no)||0;
+            if(!seasons.has(number)) seasons.set(number,[]);
+            seasons.get(number).push(episode);
+        }
+        for(const [season,episodes] of [...seasons].sort((a,b)=>a[0]-b[0])) {
+            const disclosure=el("details","","season-disclosure");
+            const label=season===0?"Specials":"Season "+season;
+            disclosure.append(el("summary",label+" · "+episodes.length+" "+(episodes.length===1?"episode":"episodes")));
+            const list=el("ol","","season-episodes");
+            for(const episode of episodes) {
+                const row=el("li");
+                row.append(el("span","Episode "+episode.episode_no,"muted"),document.createTextNode(episode.name));
+                list.append(row);
+            }
+            disclosure.append(list); episodeSection.append(disclosure);
+        }
+        overview.append(episodeSection);
+    }
     if(!overview.children.length)overview.append(el("p","More information will appear as the catalog is updated.","muted"));
     renderProgress();renderReviews();
 }

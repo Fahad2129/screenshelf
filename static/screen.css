@@ -1123,3 +1123,5 @@ footer a { color: #ddd4c6; }
 .box-office-pages { display:flex; justify-content:center; align-items:center; gap:16px; padding:22px 0; }
 @media(max-width:900px) { .box-office-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } .box-office-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:520px) { .box-office-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } .box-office-card-body { padding:9px; } .box-office-facts { flex-direction:column; } .box-office-results-heading { display:block; } }
+
+.season-disclosure{border-top:1px solid var(--line);padding:12px 0}.season-disclosure summary{cursor:pointer;font-size:.92rem;font-weight:600;list-style-position:inside}.season-episodes{margin:10px 0 0;padding-left:28px}.season-episodes li{display:flex;gap:14px;align-items:baseline;padding:9px 0;border-top:1px solid var(--line);font-size:.86rem}.season-episodes li span{min-width:90px}.season-disclosure[open] summary{color:var(--gold)}
