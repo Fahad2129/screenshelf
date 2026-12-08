@@ -222,6 +222,8 @@ PK identifies the primary key. FK identifies foreign keys. Nullable fields are m
 
 Additional unique keys are lower(username), lower(email), genre_name, TITLE(title_id, format), EPISODE(title_id, episode_id), EPISODE(title_id, season_no, episode_no), REVIEW(user_id, title_id), WATCHLIST_ENTRY(user_id, title_id), CREDIT(title_id, person_id, role_type, character_name), and BOX_OFFICE(title_id, region, currency, as_of_date, source). The last two treat NULLs as equal for duplicate detection.
 
+The current el-harvest import writes box-office sources as TMDB and Wikidata. Each report is stored with its region, ISO currency, optional reporting date, retrieval date, and source label; source labels are provider names, not source URLs. The application filters and ranks records by these fields, and never combines amounts across currencies in a currency-specific ranking.
+
 The generated eligibility columns and aggregate cache are explained in report.md. Main functional dependencies are each primary key determining its row's attributes, the user/title pair determining the personal review and progress fields, and the title/season/episode tuple determining episode metadata.
 
 ## Instructor clarification

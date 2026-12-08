@@ -91,17 +91,25 @@
 <button id="clear-similar" class="outline" type="button" hidden>Show all recommendations</button>
 <div class="recommendation-rows" id="recommendation-results" aria-live="polite"></div>
 </section>
-<section id="box-office-view" hidden aria-label="Box office rankings">
-<form id="box-office-filters" class="facet-form">
-<label>Market<select name="market"><option>Worldwide</option><option>US and Canada</option><option>International (outside US and Canada)</option></select></label>
-<label>Gross type<select name="scope"><option value="lifetime">Lifetime</option><option value="release">Release group</option></select></label>
-<label>Release year<input name="year" type="number" min="1" max="9999" placeholder="Any year"></label>
-<label>Genre<select name="genre" id="box-genre"><option value="">Any genre</option></select></label>
-<button type="submit" class="gold">Show rankings</button>
+<section id="box-office-view" hidden aria-label="Box office explorer">
+<div class="box-office-intro"><p class="eyebrow">THEATRICAL PERFORMANCE</p><h2>Box office, in context.</h2><p>Explore reported movie grosses by market, currency, and source. Figures from different currencies stay in separate rankings.</p></div>
+<div class="box-office-summary" id="box-office-summary" aria-live="polite"></div>
+<form id="box-office-filters" class="box-office-filters">
+<label>Market or region<select name="market"><option value="Worldwide">Worldwide</option></select></label>
+<label>Currency<select name="currency"><option value="USD">USD</option></select></label>
+<label>Source<select name="source"><option value="">All sources</option></select></label>
+<label>Release year from<input name="year_from" type="number" min="1" max="9999" placeholder="Any"></label>
+<label>Through<input name="year_to" type="number" min="1" max="9999" placeholder="Any"></label>
+<label>Genre<select name="genre" id="box-genre"><option value="">All movie genres</option></select></label>
+<label>Find a film<input name="q" type="search" maxlength="120" placeholder="Search movie titles"></label>
+<label>Order by<select name="sort"><option value="gross">Highest gross</option><option value="recent">Recently reported</option><option value="title">Title</option></select></label>
+<button type="submit" class="gold">Apply filters</button>
 </form>
-<p class="muted">Box Office Mojo · USD · Top 25 matching reports</p>
-<div id="box-office-rankings" class="gross-chart"></div>
+<div class="box-office-results-heading"><h3>Reported earnings</h3><p class="muted" id="box-office-caption">Latest available report for each source and market.</p></div>
+<div id="box-office-rankings" class="box-office-grid" aria-live="polite"></div>
+<nav id="box-office-pages" class="box-office-pages" aria-label="Box office result pages" hidden><button id="box-office-prev" class="outline" type="button">Previous</button><span id="box-office-page-label" role="status"></span><button id="box-office-next" class="outline" type="button">Next</button></nav>
 </section>
+
 <button id="open-compare" type="button" class="outline compare-launch" hidden>Compare films (0/2)</button>
 <div id="gallery"></div><div id="empty" class="empty" hidden></div>
 <nav id="catalog-pages" class="toolbar" hidden aria-label="Catalog pagination"><button id="page-prev" class="outline">Previous</button><span id="page-label" role="status"></span><button id="page-next" class="outline">Next</button></nav>

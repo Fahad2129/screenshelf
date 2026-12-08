@@ -913,38 +913,62 @@ $("clear-similar").onclick=()=>{
     loadRecommendations();
 };
 let boxRequest;
+let boxPage=1;
+function updateBoxOptions(name,values,allLabel,preferred) {
+    const select=$("box-office-filters").elements.namedItem(name);
+    const current=select.value;
+    select.replaceChildren(...(allLabel?[new Option(allLabel,"")]:[]),...values.map(value=>new Option(value,value)));
+    select.value=values.includes(current)?current:(values.includes(preferred)?preferred:(values[0]||""));
+}
 async function loadBoxOffice() {
     boxRequest?.abort();
     const controller=new AbortController();
     boxRequest=controller;
     const chart=$("box-office-rankings");
     chart.setAttribute("aria-busy","true");
+    const params=new URLSearchParams(new FormData($("box-office-filters")));
+    params.set("page",String(boxPage));
     try {
-        const params=new URLSearchParams(new FormData($("box-office-filters")));
-        const rows=await api("box-office?"+params,"GET",undefined,controller.signal);
+        const response=await api("box-office?"+params,"GET",undefined,controller.signal);
         if(controller.signal.aborted||state.view!=="box-office") return;
-        $("result-count").textContent=rows.length+" ranked films";
-        const max=Number(rows[0]?.gross_amount)||1;
-        chart.replaceChildren(...rows.map(row=>{
-            const item=el("article","","gross-row");
-            const title=button(row.name+" ("+row.release_year+")",()=>busy(title,async()=>{
+        updateBoxOptions("market",response.markets,"All markets","Worldwide");
+        updateBoxOptions("currency",response.currencies,null,"USD");
+        updateBoxOptions("source",response.sources,"All sources","");
+        $("result-count").textContent=response.records.toLocaleString()+" reports";
+        $("box-office-summary").replaceChildren(
+            el("strong",response.movies.toLocaleString()),el("span","movies with matching reports"),
+            el("strong",response.records.toLocaleString()),el("span","latest source reports")
+        );
+        const amounts=response.items.map(row=>Number(row.gross_amount)||0);
+        const max=Math.max(...amounts,1);
+        chart.replaceChildren(...response.items.map(row=>{
+            const card=el("article","","box-office-card");
+            const poster=el("div","","poster box-office-poster");
+            artwork(poster,row);
+            const body=el("div","","box-office-card-body");
+            const meta=el("div","","box-office-meta");
+            meta.append(el("span","#"+row.gross_rank,"box-office-rank"),el("span",row.source,"box-office-source"));
+            const title=button(row.name,()=>busy(title,async()=>{
                 const detail=await api("titles/"+row.title_id);
                 await showDetails(detail.title,detail);
-            }),"text-button");
-            const meter=el("meter");
-            meter.max=max;
-            meter.value=Number(row.gross_amount);
-            meter.setAttribute("aria-label",row.name+" relative gross");
-            const source=el("a","Source ↗");
-            source.href=row.source;
-            source.target="_blank";
-            source.rel="noopener noreferrer";
-            const date=new Date(row.retrieved_on).toLocaleDateString(undefined,{dateStyle:"medium",timeZone:"UTC"});
-            item.append(el("span",String(row.rank),"gross-rank"),title,el("strong",usd.format(meter.value)),meter,
-                el("small","Retrieved "+date,"muted"),source);
-            return item;
+            }),"text-button box-office-title");
+            const facts=el("div","","box-office-facts");
+            facts.append(el("span",[row.release_year,row.region].filter(Boolean).join(" · ")),
+                el("strong",Number(row.gross_amount).toLocaleString(undefined,{style:"currency",currency:row.currency,currencyDisplay:"code",maximumFractionDigits:0})));
+            const bar=el("div","","box-office-bar");
+            const fill=el("span");fill.style.width=(100*Number(row.gross_amount)/max)+"%";bar.append(fill);
+            const date=row.as_of_date||row.retrieved_on;
+            const note=row.as_of_date?"Reported through ":"Retrieved ";
+            body.append(meta,title,facts,bar,el("small",note+new Date(date).toLocaleDateString(undefined,{dateStyle:"medium",timeZone:"UTC"}),"muted"));
+            card.append(poster,body);return card;
         }));
-        if(!rows.length) chart.append(el("p","No sourced figures match these filters.","empty"));
+        if(!response.items.length) chart.append(el("p","No reported grosses match these filters.","empty"));
+        const pages=response.pages||1;
+        $("box-office-pages").hidden=pages<=1;
+        $("box-office-page-label").textContent="Page "+response.page+" of "+pages;
+        $("box-office-prev").disabled=response.page<=1;
+        $("box-office-next").disabled=response.page>=pages;
+        $("box-office-caption").textContent="Latest available report for each source and market; ranks compare the selected currency.";
     } catch(error) {
         if(error.name!=="AbortError") throw error;
     } finally {
@@ -952,9 +976,10 @@ async function loadBoxOffice() {
     }
 }
 $("box-office-filters").onsubmit=event=>{
-    event.preventDefault();
-    loadBoxOffice().catch(error=>notify(error.message));
+    event.preventDefault();boxPage=1;loadBoxOffice().catch(error=>notify(error.message));
 };
+$("box-office-prev").onclick=()=>{if(boxPage>1){boxPage--;loadBoxOffice().catch(error=>notify(error.message));}};
+$("box-office-next").onclick=()=>{boxPage++;loadBoxOffice().catch(error=>notify(error.message));};
 
 for(const control of document.querySelectorAll("[data-filter]")) control.onclick=()=>{
     genreFilter=null;
@@ -1413,7 +1438,7 @@ function renderDetail() {
                     .toLocaleDateString(undefined,{dateStyle:"medium",timeZone:"UTC"});
                 const dateLabel=row.as_of_date?"As of "+date:"Retrieved "+date+" · Reporting date unavailable";
                 const gross=Number(row.gross_amount).toLocaleString(undefined,{style:"currency",currency,currencyDisplay:"code"});
-                return [row.region,gross+" · "+dateLabel,row.source];
+                return [row.region,gross+" · "+dateLabel+" · "+row.source];
             })));
         }
     }

@@ -391,34 +391,76 @@ def genres():
 
 @app.get("/api/box-office")
 def box_office_explorer():
-    market = request.args.get("market", "Worldwide")
-    scope = request.args.get("scope", "lifetime")
+    market = request.args.get("market", "Worldwide")[:100]
+    currency = request.args.get("currency", "USD")[:3].upper()
+    source = request.args.get("source", "")[:40]
     genre = request.args.get("genre") or None
-    sources = {"lifetime":"https://www.boxofficemojo.com/title/%",
-               "release":"https://www.boxofficemojo.com/releasegroup/%"}
-    if scope not in sources:
-        return fail("Choose lifetime or release-group grosses.")
+    query = request.args.get("q", "").strip()[:120]
+    year_from = request.args.get("year_from", type=int)
+    year_to = request.args.get("year_to", type=int)
+    page = max(1, min(1000, request.args.get("page", 1, type=int)))
+    sort = request.args.get("sort", "gross")
+    if sort not in ("gross", "recent", "title"):
+        sort = "gross"
+    if any(year is not None and not 1 <= year <= 9999 for year in (year_from, year_to)):
+        return fail("Use a release year between 1 and 9999.")
+    if year_from and year_to and year_from > year_to:
+        return fail("The first year must be at or before the last year.")
+    escaped = query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    pattern = "%" + escaped + "%"
     with connect() as connection:
-        genre_ids=filter_genre_ids(connection,"movies",genre)
+        genre_ids = filter_genre_ids(connection, "movies", genre)
         if genre and not genre_ids:
             return fail("That genre is not available for the selected media type.")
-        rows = connection.execute("""
+        filters = """
+            WHERE t.format='Movie'
+              AND (%(market)s::text IS NULL OR b.region=%(market)s)
+              AND (%(currency)s::text IS NULL OR b.currency=%(currency)s)
+              AND (%(source)s::text IS NULL OR b.source=%(source)s)
+              AND (%(year_from)s::int IS NULL OR t.release_year >= %(year_from)s)
+              AND (%(year_to)s::int IS NULL OR t.release_year <= %(year_to)s)
+              AND (%(genre)s::text IS NULL OR EXISTS (
+                  SELECT FROM title_genre tg WHERE tg.title_id=t.title_id
+                    AND tg.genre_id=ANY(%(genre_ids)s::bigint[])))
+              AND (%(query)s::text='' OR t.name ILIKE %(pattern)s ESCAPE '!'
+                   OR (length(%(query)s)>=3 AND public.similarity(lower(t.name),lower(%(query)s))>=0.12))
+        """
+        latest = """
             WITH latest AS (
-                SELECT DISTINCT ON (b.title_id) b.title_id, t.name, t.release_year,
-                       b.gross_amount, b.region, b.currency, b.source, b.retrieved_on
+                SELECT DISTINCT ON (b.title_id,b.region,b.currency,b.source)
+                       b.box_office_id,b.title_id,t.name,t.release_year,b.region,b.gross_amount,
+                       b.currency,b.as_of_date,b.retrieved_on,b.source,c.poster_url,c.poster_source,
+                       CASE WHEN %(query)s='' THEN 0.0
+                            ELSE greatest(public.similarity(lower(t.name),lower(%(query)s)),
+                                          public.word_similarity(lower(%(query)s),lower(t.name))) END AS search_score
                 FROM box_office b JOIN title t USING (title_id)
-                WHERE b.region=%(market)s AND b.currency='USD' AND b.source LIKE %(source)s
-                  AND (%(year)s::int IS NULL OR t.release_year=%(year)s)
-                  AND (%(genre)s::text IS NULL OR EXISTS (
-                      SELECT FROM title_genre tg WHERE tg.title_id=t.title_id AND tg.genre_id=ANY(%(genre_ids)s::bigint[])))
-                ORDER BY b.title_id,b.retrieved_on DESC,b.as_of_date DESC NULLS LAST,b.box_office_id DESC
+                LEFT JOIN catalog c USING (title_id)
+                """ + filters + """
+                ORDER BY b.title_id,b.region,b.currency,b.source,b.retrieved_on DESC,
+                         b.as_of_date DESC NULLS LAST,b.box_office_id DESC
             )
-            SELECT *, rank() OVER (ORDER BY gross_amount DESC) AS rank
-            FROM latest ORDER BY gross_amount DESC,name,title_id LIMIT 25
-        """, {"market":market, "source":sources[scope], "year":request.args.get("year", type=int),
-              "genre":genre,
-              "genre_ids":genre_ids}).fetchall()
-    return jsonify(rows)
+        """
+        params = {"market": market or None, "currency": currency or None, "source": source or None,
+                  "year_from": year_from, "year_to": year_to, "genre": genre,
+                  "genre_ids": genre_ids, "query": query, "pattern": pattern}
+        total = connection.execute(latest + "SELECT count(*) AS records,count(DISTINCT title_id) AS movies FROM latest", params).fetchone()
+        order = {"gross": "gross_amount DESC,name,title_id,source",
+                 "recent": "retrieved_on DESC,gross_amount DESC,name,title_id",
+                 "title": "name,title_id,gross_amount DESC,source"}[sort]
+        rows = connection.execute(latest + """
+            SELECT latest.*,dense_rank() OVER (ORDER BY gross_amount DESC) AS gross_rank
+            FROM latest
+            ORDER BY """ + order + " LIMIT 48 OFFSET %(offset)s",
+            {**params, "offset": (page - 1) * 48}).fetchall()
+        options = connection.execute("""
+            SELECT array(SELECT DISTINCT region FROM box_office ORDER BY region) AS markets,
+                   array(SELECT DISTINCT currency FROM box_office ORDER BY currency) AS currencies,
+                   array(SELECT DISTINCT source FROM box_office ORDER BY source) AS sources
+        """).fetchone()
+    items = add_artwork(rows)
+    return jsonify(items=items, records=total["records"], movies=total["movies"],
+                   markets=options["markets"], currencies=options["currencies"], sources=options["sources"],
+                   page=page, page_size=48, pages=max(1, (total["records"] + 47) // 48), sort=sort)
 
 @app.get("/api/continue-watching")
 @member
