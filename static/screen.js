@@ -226,7 +226,7 @@ function locationView() {
 }
 function updateViewLocation(view) {
     const url=new URL(location.href);
-    if(view==="home") url.searchParams.delete("view");
+    if(view==="home") { url.search=""; url.hash=""; }
     else url.searchParams.set("view",view==="catalog"?"discover":view);
     if(url.href!==location.href) history.pushState(history.state,"",url.href);
 }
@@ -690,8 +690,15 @@ async function writeWatch(title,next,previous,allowUndo=true) {
 }
 async function setView(view,{recordHistory=true}={}) {
     if(!["home","catalog","box-office"].includes(view)&&!requireAccount(view==="recommendations"?"Sign in to see your recommendations.":view==="reviews"?"Sign in to see your reviews.":"Sign in to see your watchlist.")) return;
-    if(view===state.view) return;
     if(recordHistory) updateViewLocation(view);
+    if(view==="home") browsingContexts.delete("home");
+    if(view===state.view) {
+        if(view==="home") {
+            state.filter="all"; catalogPage=1; personFilter=undefined; genreFilter=""; facets={}; watchStatus=undefined;
+            $("search").value=""; $("sort").value="name"; updateCategoryControls();
+        }
+        return;
+    }
     hideSuggestions();
     const request=++viewRequest;
     browsingContexts.set(state.view,{filter:state.filter,catalogPage,personFilter,genreFilter,watchStatus,facets,
